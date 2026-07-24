@@ -530,22 +530,147 @@ pub struct RegistryObject {
 }
 
 impl CardVersion {
-    /// Пусто ли поле по camelCase-имени — для проверки обязательных полей из схемы
-    /// (`missing_required_fields`). Покрывает поля, которые могут быть обязательными;
-    /// шаг 3 (JSONB `data`) заменит это на общий доступ по имени.
-    pub fn is_field_blank(&self, name: &str) -> bool {
-        let text = |s: &str| s.trim().is_empty();
-        let opt = |s: &Option<String>| s.as_deref().unwrap_or("").trim().is_empty();
+    /// Значение продуктового поля по camelCase-имени как JSON (обобщённый доступ для
+    /// схема-движка: динамическая форма, валидация). Пока читает типизированные поля;
+    /// когда продуктовые поля переедут в JSONB `data`, тело станет `self.data[name]`.
+    /// Неизвестное имя → `Null`.
+    pub fn get_field(&self, name: &str) -> serde_json::Value {
+        use serde_json::to_value as v;
+        let r = match name {
+            "purpose" => v(&self.purpose),
+            "targetUsers" => v(&self.target_users),
+            "useCases" => v(&self.use_cases),
+            "prohibitedUses" => v(&self.prohibited_uses),
+            "expectedOutcome" => v(&self.expected_outcome),
+            "applicabilityBounds" => v(&self.applicability_bounds),
+            "inputDataTypes" => v(&self.input_data_types),
+            "inputDataDescription" => v(&self.input_data_description),
+            "outputDataTypes" => v(&self.output_data_types),
+            "outputDataDescription" => v(&self.output_data_description),
+            "sensitiveDataCategories" => v(&self.sensitive_data_categories),
+            "personalData" => v(self.personal_data),
+            "riskLevel" => v(self.risk_level),
+            "humanOversight" => v(self.human_oversight),
+            "architecture" => v(&self.architecture),
+            "baseModel" => v(&self.base_model),
+            "modelProvider" => v(&self.model_provider),
+            "modelLicense" => v(&self.model_license),
+            "licenseConstraints" => v(&self.license_constraints),
+            "supportedLanguages" => v(&self.supported_languages),
+            "supportedModalities" => v(&self.supported_modalities),
+            "changeReason" => v(&self.change_reason),
+            "supportProcess" => v(&self.support_process),
+            "securityRequirements" => v(&self.security_requirements),
+            "externalComponentConstraints" => v(&self.external_component_constraints),
+            "criticalDependencies" => v(&self.critical_dependencies),
+            "tags" => v(&self.tags),
+            "modelUsageMode" => v(&self.model_usage_mode),
+            "serviceUserRoles" => v(&self.service_user_roles),
+            "inputValidation" => v(&self.input_validation),
+            "modelFailureBehavior" => v(&self.model_failure_behavior),
+            "userActionLogging" => v(&self.user_action_logging),
+            "capacityLimits" => v(&self.capacity_limits),
+            "interfaces" => v(&self.interfaces),
+            "exposureType" => v(&self.exposure_type),
+            "usedModels" => v(&self.used_models),
+            "modelArtifactVersion" => v(&self.model_artifact_version),
+            "artifactLocation" => v(&self.artifact_location),
+            "artifactFormat" => v(&self.artifact_format),
+            "infrastructureRequirements" => v(&self.infrastructure_requirements),
+            "trainingDate" => v(self.training_date),
+            "trainingData" => v(&self.training_data),
+            "testData" => v(&self.test_data),
+            "modelMetrics" => v(&self.model_metrics),
+            "biasNotes" => v(&self.bias_notes),
+            "businessOwner" => v(&self.business_owner),
+            "technicalOwner" => v(&self.technical_owner),
+            "deploymentZone" => v(&self.deployment_zone),
+            "modelClass" => v(&self.model_class),
+            "modelOrigin" => v(&self.model_origin),
+            "usedByServices" => v(&self.used_by_services),
+            _ => Ok(serde_json::Value::Null),
+        };
+        r.unwrap_or(serde_json::Value::Null)
+    }
+
+    /// Записать продуктовое поле по camelCase-имени из JSON. `true` — если имя
+    /// известно и значение подошло по типу. Обобщённый setter для схема-движка.
+    pub fn set_field(&mut self, name: &str, val: serde_json::Value) -> bool {
+        use serde_json::from_value as fv;
+        macro_rules! set {
+            ($f:expr) => {
+                match fv(val) {
+                    Ok(x) => {
+                        $f = x;
+                        true
+                    }
+                    Err(_) => false,
+                }
+            };
+        }
         match name {
-            "purpose" => text(&self.purpose),
-            "businessOwner" => text(&self.business_owner),
-            "technicalOwner" => text(&self.technical_owner),
-            "deploymentZone" => text(&self.deployment_zone),
-            "exposureType" => opt(&self.exposure_type),
-            "interfaces" => self.interfaces.is_empty(),
-            "modelClass" => opt(&self.model_class),
-            "modelOrigin" => opt(&self.model_origin),
-            // Необязательные поля через эту проверку не проходят (в схеме required_for пуст).
+            "purpose" => set!(self.purpose),
+            "targetUsers" => set!(self.target_users),
+            "useCases" => set!(self.use_cases),
+            "prohibitedUses" => set!(self.prohibited_uses),
+            "expectedOutcome" => set!(self.expected_outcome),
+            "applicabilityBounds" => set!(self.applicability_bounds),
+            "inputDataTypes" => set!(self.input_data_types),
+            "inputDataDescription" => set!(self.input_data_description),
+            "outputDataTypes" => set!(self.output_data_types),
+            "outputDataDescription" => set!(self.output_data_description),
+            "sensitiveDataCategories" => set!(self.sensitive_data_categories),
+            "personalData" => set!(self.personal_data),
+            "riskLevel" => set!(self.risk_level),
+            "humanOversight" => set!(self.human_oversight),
+            "architecture" => set!(self.architecture),
+            "baseModel" => set!(self.base_model),
+            "modelProvider" => set!(self.model_provider),
+            "modelLicense" => set!(self.model_license),
+            "licenseConstraints" => set!(self.license_constraints),
+            "supportedLanguages" => set!(self.supported_languages),
+            "supportedModalities" => set!(self.supported_modalities),
+            "changeReason" => set!(self.change_reason),
+            "supportProcess" => set!(self.support_process),
+            "securityRequirements" => set!(self.security_requirements),
+            "externalComponentConstraints" => set!(self.external_component_constraints),
+            "criticalDependencies" => set!(self.critical_dependencies),
+            "tags" => set!(self.tags),
+            "modelUsageMode" => set!(self.model_usage_mode),
+            "serviceUserRoles" => set!(self.service_user_roles),
+            "inputValidation" => set!(self.input_validation),
+            "modelFailureBehavior" => set!(self.model_failure_behavior),
+            "userActionLogging" => set!(self.user_action_logging),
+            "capacityLimits" => set!(self.capacity_limits),
+            "interfaces" => set!(self.interfaces),
+            "exposureType" => set!(self.exposure_type),
+            "usedModels" => set!(self.used_models),
+            "modelArtifactVersion" => set!(self.model_artifact_version),
+            "artifactLocation" => set!(self.artifact_location),
+            "artifactFormat" => set!(self.artifact_format),
+            "infrastructureRequirements" => set!(self.infrastructure_requirements),
+            "trainingDate" => set!(self.training_date),
+            "trainingData" => set!(self.training_data),
+            "testData" => set!(self.test_data),
+            "modelMetrics" => set!(self.model_metrics),
+            "biasNotes" => set!(self.bias_notes),
+            "businessOwner" => set!(self.business_owner),
+            "technicalOwner" => set!(self.technical_owner),
+            "deploymentZone" => set!(self.deployment_zone),
+            "modelClass" => set!(self.model_class),
+            "modelOrigin" => set!(self.model_origin),
+            "usedByServices" => set!(self.used_by_services),
+            _ => false,
+        }
+    }
+
+    /// Пусто ли поле по имени — обобщённо через `get_field` (для проверки
+    /// обязательных полей из схемы). Пусто = null / пустая строка / пустой список.
+    pub fn is_field_blank(&self, name: &str) -> bool {
+        match self.get_field(name) {
+            serde_json::Value::Null => true,
+            serde_json::Value::String(s) => s.trim().is_empty(),
+            serde_json::Value::Array(a) => a.is_empty(),
             _ => false,
         }
     }
