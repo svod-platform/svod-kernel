@@ -171,3 +171,31 @@ pub fn subscribe() -> broadcast::Receiver<Event> {
         .expect("шина событий не инициализирована")
         .subscribe()
 }
+
+// ── Материализация уведомлений за швом (фаза 4, шаг 6) ───────────────────────
+//
+// `publish` — это live-updates (SSE). Отдельно от неё событие превращается в
+// ПЕРСОНАЛЬНЫЕ уведомления (in-app + email): раскрытие адресатов завязано на
+// справочник учёток, настройки и почту — всё продуктовое. Поэтому каталог зовёт
+// [`notify`], а конкретную реализацию продукт регистрирует при старте
+// ([`set_notifier`]). Не зарегистрирован — вызовно-оп.
+
+type NotifyFuture<'a> = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>>;
+
+/// Обработчик материализации: (состояние, событие, логин инициатора) → работа.
+pub type Notifier =
+    Box<dyn for<'a> Fn(&'a crate::AppState, &'a Event, &'a str) -> NotifyFuture<'a> + Send + Sync>;
+
+static NOTIFIER: OnceLock<Notifier> = OnceLock::new();
+
+/// Зарегистрировать материализацию уведомлений (один раз при старте).
+pub fn set_notifier(f: Notifier) {
+    let _ = NOTIFIER.set(f);
+}
+
+/// Материализовать событие в уведомления адресатам (no-op без регистрации).
+pub async fn notify(state: &crate::AppState, ev: &Event, actor_sub: &str) {
+    if let Some(f) = NOTIFIER.get() {
+        f(state, ev, actor_sub).await;
+    }
+}
