@@ -24,136 +24,25 @@ pub fn localized<'a>(base: &'a str, tr: &'a Translations, locale: &str, field: &
 /// Единый источник правды для валидации, формы и отображения EN.
 pub const TRANSLATABLE_OBJECT_FIELDS: &[&str] = &["name", "shortDescription"];
 
-/// Переводимые свободнотекстовые поля версии, общие для всех типов объектов.
-/// Типоспецифичные добавляются в [`translatable_version_fields`].
-pub const TRANSLATABLE_VERSION_FIELDS: &[&str] = &[
-    "purpose",
-    "targetUsers",
-    "useCases",
-    "prohibitedUses",
-    "expectedOutcome",
-    "applicabilityBounds",
-    // Блок «Данные»: переводятся только текстовые (флаг personalData — нет).
-    "inputDataTypes",
-    "inputDataDescription",
-    "outputDataTypes",
-    "outputDataDescription",
-    "sensitiveDataCategories",
-    // Блок «Общие» (фаза 2): переводимые тексты (списки tags/critical_dependencies — нет).
-    "changeReason",
-    "supportProcess",
-    "securityRequirements",
-    "externalComponentConstraints",
-];
-
-/// Переводимые текстовые поля, специфичные для модели (блок «ИИ-модель»).
-pub const TRANSLATABLE_MODEL_FIELDS: &[&str] = &[
-    "architecture",
-    "licenseConstraints",
-    "infrastructureRequirements",
-    "trainingData",
-    "testData",
-    "modelMetrics",
-    "biasNotes",
-];
-
-/// Переводимые текстовые поля, специфичные для сервиса (блок «ИИ-сервис», фаза 2).
-pub const TRANSLATABLE_SERVICE_FIELDS: &[&str] = &[
-    "modelUsageMode",
-    "inputValidation",
-    "modelFailureBehavior",
-    "userActionLogging",
-    "capacityLimits",
-];
-
-/// Полный список переводимых полей версии с учётом типа объекта: у модели —
-/// плюс модельные тексты, у сервиса — плюс сервисные.
-pub fn translatable_version_fields(object_type: ObjectType) -> Vec<&'static str> {
-    let mut v = TRANSLATABLE_VERSION_FIELDS.to_vec();
-    match object_type {
-        ObjectType::Model => v.extend_from_slice(TRANSLATABLE_MODEL_FIELDS),
-        ObjectType::AiService => v.extend_from_slice(TRANSLATABLE_SERVICE_FIELDS),
-    }
-    v
-}
-
-/// Пары (ключ поля, базовое RU-значение) для переводимых полей версии.
-pub fn version_translatable_pairs(v: &CardVersion) -> Vec<(&'static str, &str)> {
-    vec![
-        ("purpose", v.purpose.as_str()),
-        ("targetUsers", v.target_users.as_str()),
-        ("useCases", v.use_cases.as_str()),
-        ("prohibitedUses", v.prohibited_uses.as_str()),
-        ("expectedOutcome", v.expected_outcome.as_str()),
-        ("applicabilityBounds", v.applicability_bounds.as_str()),
-        ("inputDataTypes", v.input_data_types.as_str()),
-        ("inputDataDescription", v.input_data_description.as_str()),
-        ("outputDataTypes", v.output_data_types.as_str()),
-        ("outputDataDescription", v.output_data_description.as_str()),
-        (
-            "sensitiveDataCategories",
-            v.sensitive_data_categories.as_str(),
-        ),
-        ("architecture", v.architecture.as_str()),
-        ("licenseConstraints", v.license_constraints.as_str()),
-        ("changeReason", v.change_reason.as_str()),
-        ("supportProcess", v.support_process.as_str()),
-        ("securityRequirements", v.security_requirements.as_str()),
-        (
-            "externalComponentConstraints",
-            v.external_component_constraints.as_str(),
-        ),
-        ("modelUsageMode", v.model_usage_mode.as_str()),
-        ("inputValidation", v.input_validation.as_str()),
-        ("modelFailureBehavior", v.model_failure_behavior.as_str()),
-        ("userActionLogging", v.user_action_logging.as_str()),
-        ("capacityLimits", v.capacity_limits.as_str()),
-        (
-            "infrastructureRequirements",
-            v.infrastructure_requirements.as_str(),
-        ),
-        ("trainingData", v.training_data.as_str()),
-        ("testData", v.test_data.as_str()),
-        ("modelMetrics", v.model_metrics.as_str()),
-        ("biasNotes", v.bias_notes.as_str()),
-    ]
-}
-
-/// Русская метка переводимого поля (для сообщений валидации). Неизвестный ключ
-/// возвращается как есть.
-pub fn field_label(field: &str) -> &str {
-    match field {
-        "name" => "Наименование",
-        "shortDescription" => "Краткое описание",
-        "purpose" => "Назначение",
-        "targetUsers" => "Целевые пользователи",
-        "useCases" => "Основные сценарии использования",
-        "prohibitedUses" => "Запрещённые и нежелательные сценарии",
-        "expectedOutcome" => "Ожидаемый результат использования",
-        "applicabilityBounds" => "Границы применимости",
-        "inputDataTypes" => "Типы входных данных",
-        "inputDataDescription" => "Описание входных данных",
-        "outputDataTypes" => "Типы выходных данных",
-        "outputDataDescription" => "Описание выходных данных",
-        "sensitiveDataCategories" => "Категории чувствительных данных",
-        "architecture" => "Семейство / архитектура",
-        "licenseConstraints" => "Ограничения лицензии",
-        "changeReason" => "Причина изменения версии",
-        "supportProcess" => "Порядок поддержки",
-        "securityRequirements" => "Требования ИБ",
-        "externalComponentConstraints" => "Ограничения по внешним компонентам",
-        "modelUsageMode" => "Режим работы модели в сервисе",
-        "inputValidation" => "Требования к входному контролю",
-        "modelFailureBehavior" => "Поведение при отказе модели",
-        "userActionLogging" => "Логирование действий пользователя",
-        "capacityLimits" => "Ограничения нагрузки",
-        "infrastructureRequirements" => "Требования к инфраструктуре",
-        "trainingData" => "Данные обучения",
-        "testData" => "Данные тестирования",
-        "modelMetrics" => "Метрики модели",
-        "biasNotes" => "Известные смещения / bias",
-        other => other,
-    }
+/// Пары (ключ поля, базовое RU-значение) переводимых полей версии — ПО СХЕМЕ
+/// продукта. Ядро не знает набор полей: он объявлен дескрипторами (`translatable`,
+/// `only_for`), а значения читаются обобщённо через [`CardVersion::get_field`].
+pub fn version_translatable_pairs(
+    schema: &crate::domain::schema::ObjectSchema,
+    object_type: &ObjectType,
+    v: &CardVersion,
+) -> Vec<(&'static str, String)> {
+    schema
+        .translatable_for(object_type.id())
+        .into_iter()
+        .map(|name| {
+            let val = match v.get_field(name) {
+                serde_json::Value::String(s) => s,
+                other => other.to_string(),
+            };
+            (name, val)
+        })
+        .collect()
 }
 
 /// Слияние переданных переводов в существующие: пустое значение удаляет ключ,
@@ -175,15 +64,15 @@ pub fn merge_translations(into: &mut Translations, from: Translations) {
 
 /// Поля, у которых базовое (RU) значение непустое, но перевода в локали нет.
 /// Двуязычность требует перевод для каждого ЗАПОЛНЕННОГО поля (пустые — не требуют).
-pub fn missing_en_translations(
-    pairs: &[(&'static str, &str)],
+pub fn missing_en_translations<S: AsRef<str>>(
+    pairs: &[(&'static str, S)],
     tr: &Translations,
     locale: &str,
 ) -> Vec<&'static str> {
     let m = tr.get(locale);
     pairs
         .iter()
-        .filter(|(_, base)| !base.trim().is_empty())
+        .filter(|(_, base)| !base.as_ref().trim().is_empty())
         .filter(|(f, _)| {
             m.and_then(|m| m.get(*f))
                 .map(|s| s.trim().is_empty())
@@ -193,20 +82,27 @@ pub fn missing_en_translations(
         .collect()
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum ObjectType {
-    AiService,
-    Model,
-}
+/// Тип объекта — СТРОКОВЫЙ идентификатор из схемы продукта (`ai_service`/`model`
+/// у реестра ИИ, `article`/`monograph` у публикаций). Ядро типы не перечисляет:
+/// их состав объявляет продукт (`ObjectSchema::object_types`), а валидацию при
+/// создании объекта делает каталог. В JSON/БД — та же строка, что и раньше.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(transparent)]
+pub struct ObjectType(pub String);
 
 impl ObjectType {
+    pub fn new(id: impl Into<String>) -> Self {
+        ObjectType(id.into())
+    }
     /// Строковый идентификатор типа (совпадает с id в схеме продукта и serde).
-    pub fn id(self) -> &'static str {
-        match self {
-            ObjectType::AiService => "ai_service",
-            ObjectType::Model => "model",
-        }
+    pub fn id(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for ObjectType {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
     }
 }
 

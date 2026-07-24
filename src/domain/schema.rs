@@ -108,6 +108,8 @@ pub struct ObjectTypeDescriptor {
     pub id: &'static str,
     pub label_ru: &'static str,
     pub label_en: &'static str,
+    /// Префикс автогенерируемого кода объекта (`SVC-2026-001`, `ART-2026-001`).
+    pub code_prefix: &'static str,
 }
 
 /// Схема объекта продукта: типы объектов + описание полей версии.
@@ -124,6 +126,22 @@ impl ObjectSchema {
     /// Дескриптор поля по имени.
     pub fn field(&self, name: &str) -> Option<&FieldDescriptor> {
         self.fields.iter().find(|f| f.name == name)
+    }
+    /// Дескриптор типа объекта по id.
+    pub fn object_type(&self, id: &str) -> Option<&ObjectTypeDescriptor> {
+        self.object_types.iter().find(|t| t.id == id)
+    }
+    /// Метка поля (RU) — имя поля, если дескриптора нет.
+    pub fn label_of<'a>(&'a self, name: &'a str) -> &'a str {
+        self.field(name).map(|f| f.label_ru).unwrap_or(name)
+    }
+    /// Имена переводимых полей, видимых для типа объекта (`only_for` пуст = для всех).
+    pub fn translatable_for(&self, type_id: &str) -> Vec<&'static str> {
+        self.fields
+            .iter()
+            .filter(|f| f.translatable && (f.only_for.is_empty() || f.only_for.contains(&type_id)))
+            .map(|f| f.name)
+            .collect()
     }
     /// Имена переводимых полей.
     pub fn translatable_fields(&self) -> Vec<&'static str> {

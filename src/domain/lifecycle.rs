@@ -137,7 +137,8 @@ pub fn missing_required_fields(
     bilingual: bool,
     v: &CardVersion,
 ) -> Vec<String> {
-    let type_id = object_type.id();
+    let type_id = object_type.id().to_string();
+    let type_id = type_id.as_str();
     let mut miss: Vec<String> = schema
         .fields
         .iter()
@@ -147,12 +148,9 @@ pub fn missing_required_fields(
     // При двуязычной карточке английский вариант обязателен для каждого ЗАПОЛНЕННОГО
     // переводимого поля версии.
     if bilingual {
-        for f in crate::domain::models::missing_en_translations(
-            &crate::domain::models::version_translatable_pairs(v),
-            &v.translations,
-            "en",
-        ) {
-            miss.push(format!("{} (англ.)", crate::domain::models::field_label(f)));
+        let pairs = crate::domain::models::version_translatable_pairs(schema, &object_type, v);
+        for f in crate::domain::models::missing_en_translations(&pairs, &v.translations, "en") {
+            miss.push(format!("{} (англ.)", schema.label_of(f)));
         }
     }
     miss
