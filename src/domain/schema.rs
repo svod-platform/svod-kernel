@@ -124,6 +124,17 @@ pub struct ObjectTypeDescriptor {
     pub code_prefix: &'static str,
 }
 
+/// Группа полей формы (блок карточки): идентификатор + метки.
+/// Нужна, чтобы заголовки блоков тоже приходили из схемы, а не из словаря
+/// фронта — иначе новый продукт требовал бы правки i18n.
+#[derive(Clone, Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupDescriptor {
+    pub id: &'static str,
+    pub label_ru: &'static str,
+    pub label_en: &'static str,
+}
+
 /// Схема объекта продукта: типы объектов + описание полей версии.
 #[derive(Clone, Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -131,6 +142,9 @@ pub struct ObjectSchema {
     /// Идентификатор продукта (`airegistry`/`publications`).
     pub product: &'static str,
     pub object_types: Vec<ObjectTypeDescriptor>,
+    /// Группы полей в порядке отображения (блоки карточки/формы).
+    #[serde(default)]
+    pub groups: Vec<GroupDescriptor>,
     pub fields: Vec<FieldDescriptor>,
 }
 
@@ -146,6 +160,10 @@ impl ObjectSchema {
     /// Метка поля (RU) — имя поля, если дескриптора нет.
     pub fn label_of<'a>(&'a self, name: &'a str) -> &'a str {
         self.field(name).map(|f| f.label_ru).unwrap_or(name)
+    }
+    /// Дескриптор группы по id.
+    pub fn group(&self, id: &str) -> Option<&GroupDescriptor> {
+        self.groups.iter().find(|g| g.id == id)
     }
     /// Имена полей, задающих владельца объекта.
     pub fn owner_fields(&self) -> Vec<&'static str> {
