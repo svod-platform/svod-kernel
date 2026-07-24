@@ -57,10 +57,9 @@ pub trait SettingsRepo: Send + Sync {
     async fn put_settings(&self, kv: Vec<(String, String)>) -> ApiResult<()>;
 }
 
-/// Порт хранилища — агрегат суб-портов ∪ ещё не вынесенные методы (мигрируют в
-/// свои суб-порты по мере разбора). Реализации — в `infrastructure`.
+/// Суб-порт: справочники (локальные + приём внешних из MDM).
 #[async_trait]
-pub trait Repo: ObjectRepo + NotificationRepo + SettingsRepo + Send + Sync {
+pub trait ReferenceRepo: Send + Sync {
     /// Локальные записи справочника (origin=Local). `kind=None` — все виды.
     async fn list_reference_entries(&self, kind: Option<&str>) -> ApiResult<Vec<ReferenceEntry>>;
     /// Поиск активных записей справочника вида `kind` по подстроке подписи — для
@@ -123,6 +122,11 @@ pub trait Repo: ObjectRepo + NotificationRepo + SettingsRepo + Send + Sync {
         mdm_id: Option<&str>,
         value: Option<&str>,
     ) -> ApiResult<bool>;
+}
+
+/// Суб-порт: приём данных MDM по подписке (входящее, журнал/очередь).
+#[async_trait]
+pub trait MdmRepo: Send + Sync {
     /// Записать входящее сообщение MDM в журнал (append-only, аудит).
     async fn log_mdm_request(&self, w: MdmLogWrite) -> ApiResult<()>;
     /// Поставить входящее сообщение MDM в очередь (status=queued) — быстрый insert
@@ -149,11 +153,20 @@ pub trait Repo: ObjectRepo + NotificationRepo + SettingsRepo + Send + Sync {
     async fn mdm_ingest_stats(&self) -> ApiResult<(Option<chrono::DateTime<chrono::Utc>>, i64)>;
     /// Последние N входящих сообщений MDM (свежие сначала) — для аудита в админке.
     async fn list_mdm_requests(&self, limit: i64) -> ApiResult<Vec<MdmInboxRecord>>;
+}
+
+/// Суб-порт: исходящие отчёты в ESB (журнал).
+#[async_trait]
+pub trait EsbRepo: Send + Sync {
     /// Записать исходящий отчёт ESB (2.6) в журнал.
     async fn log_esb_report(&self, w: EsbLogWrite) -> ApiResult<()>;
     /// Последние N исходящих отчётов ESB (свежие сначала) — для аудита в админке.
     async fn list_esb_requests(&self, limit: i64) -> ApiResult<Vec<EsbOutboxRecord>>;
+}
 
+/// Суб-порт: локальные пользователи (управление учётками).
+#[async_trait]
+pub trait UserRepo: Send + Sync {
     /// Все локальные пользователи (без хэшей), свежие сначала.
     async fn list_local_users(&self) -> ApiResult<Vec<LocalUser>>;
     /// Данные для входа локального пользователя по логину (с хэшем), если есть.
@@ -183,14 +196,24 @@ pub trait Repo: ObjectRepo + NotificationRepo + SettingsRepo + Send + Sync {
     ) -> ApiResult<Option<LocalUser>>;
     /// Сменить пароль (по хэшу). true — если пользователь найден.
     async fn set_local_user_password(&self, id: Uuid, password_hash: String) -> ApiResult<bool>;
+    /// Удалить локального пользователя. true — если был.
+    async fn delete_local_user(&self, id: Uuid) -> ApiResult<bool>;
+}
 
+/// Суб-порт: журнал входов (антиперебор).
+#[async_trait]
+pub trait LoginEventRepo: Send + Sync {
     /// Записать событие входа в журнал (best-effort на стороне вызова).
     async fn log_login_event(&self, ev: LoginEventNew) -> ApiResult<()>;
     /// Журнал входов по идентификатору (свежие сначала).
     async fn list_login_events(&self, username: &str, limit: i64) -> ApiResult<Vec<LoginEvent>>;
     /// Число неудачных попыток входа за последние `minutes` минут (для антиперебора).
     async fn recent_failed_logins(&self, username: &str, minutes: i64) -> ApiResult<i64>;
+}
 
+/// Суб-порт: двухфакторная аутентификация (TOTP + резервные коды).
+#[async_trait]
+pub trait TotpRepo: Send + Sync {
     /// TOTP-состояние пользователя (secret + включена ли 2FA).
     async fn get_user_totp(&self, username: &str) -> ApiResult<Option<UserTotp>>;
     /// Создать/обновить секрет TOTP и флаг включённости (upsert по username).
@@ -203,9 +226,11 @@ pub trait Repo: ObjectRepo + NotificationRepo + SettingsRepo + Send + Sync {
     async fn consume_recovery_code(&self, username: &str, code_hash: &str) -> ApiResult<bool>;
     /// Число оставшихся (непогашенных) резервных кодов.
     async fn count_recovery_codes(&self, username: &str) -> ApiResult<i64>;
-    /// Удалить локального пользователя. true — если был.
-    async fn delete_local_user(&self, id: Uuid) -> ApiResult<bool>;
+}
 
+/// Суб-порт: одноразовые ссылки регистрации.
+#[async_trait]
+pub trait RegistrationRepo: Send + Sync {
     /// Создать одноразовую ссылку регистрации.
     async fn create_registration_token(
         &self,
@@ -226,14 +251,22 @@ pub trait Repo: ObjectRepo + NotificationRepo + SettingsRepo + Send + Sync {
     async fn release_registration_token(&self, token: &str) -> ApiResult<()>;
     /// Отозвать (удалить) ссылку регистрации. true — если была.
     async fn delete_registration_token(&self, id: Uuid) -> ApiResult<bool>;
+}
 
+/// Суб-порт: предназначенные роли ЕЛК (логин → роль до первого входа).
+#[async_trait]
+pub trait OidcGrantRepo: Send + Sync {
     /// Создать предназначенную роль ЕЛК («логин → роль»).
     async fn create_oidc_role_grant(&self, g: OidcRoleGrantNew) -> ApiResult<OidcRoleGrant>;
     /// Все предназначенные роли ЕЛК (свежие сначала) — для админки.
     async fn list_oidc_role_grants(&self) -> ApiResult<Vec<OidcRoleGrant>>;
     /// Удалить предназначенную роль ЕЛК. true — если была.
     async fn delete_oidc_role_grant(&self, id: Uuid) -> ApiResult<bool>;
+}
 
+/// Суб-порт: директория людей MDM (ФЛ/сотрудники).
+#[async_trait]
+pub trait PeopleRepo: Send + Sync {
     /// Апсерт человека (ФЛ) в директорию MDM по etalon id.
     async fn upsert_person(&self, p: PersonUpsert) -> ApiResult<()>;
     /// Апсерт трудового отношения (Сотрудники): помечает человека сотрудником и
@@ -252,7 +285,12 @@ pub trait Repo: ObjectRepo + NotificationRepo + SettingsRepo + Send + Sync {
     async fn people_counts(&self) -> ApiResult<(i64, i64)>;
     /// Пометить человека неактивным (WipeDelete из MDM). true — если найден.
     async fn deactivate_person(&self, person_id: &str) -> ApiResult<bool>;
+}
 
+/// Суб-порт: персональный доступ к объекту + миграция идентичности (эти операции
+/// затрагивают версии/замечания/аудит/доступ, поэтому в одном порту).
+#[async_trait]
+pub trait AccessRepo: Send + Sync {
     /// Гранты персонального доступа объекта (свежие сначала).
     async fn list_object_access(&self, object_id: Uuid) -> ApiResult<Vec<ObjectAccessGrant>>;
     /// Выдать доступ (идемпотентно).
@@ -269,4 +307,27 @@ pub trait Repo: ObjectRepo + NotificationRepo + SettingsRepo + Send + Sync {
     /// автор версий/замечаний, актор аудита, персональный доступ. Возвращает число
     /// затронутых записей версий.
     async fn reassign_identity(&self, from: &str, to: &str) -> ApiResult<u64>;
+}
+
+/// Порт хранилища — агрегат всех суб-портов. Инфраструктура (`MemoryRepo`/`PgRepo`)
+/// реализует каждый суб-порт отдельным `impl`. Потребители всего хранилища берут
+/// `Arc<dyn Repo>`; плагин может зависеть только от своего суб-порта.
+#[async_trait]
+pub trait Repo:
+    ObjectRepo
+    + NotificationRepo
+    + SettingsRepo
+    + ReferenceRepo
+    + MdmRepo
+    + EsbRepo
+    + UserRepo
+    + LoginEventRepo
+    + TotpRepo
+    + RegistrationRepo
+    + OidcGrantRepo
+    + PeopleRepo
+    + AccessRepo
+    + Send
+    + Sync
+{
 }
