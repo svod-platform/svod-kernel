@@ -496,6 +496,81 @@ pub struct CardVersion {
     pub notes: Vec<ReviewNote>,
 }
 
+impl Default for CardVersion {
+    /// Пустая версия: генерик-поля — нейтральные заглушки (перекрываются вызывающим),
+    /// все продуктовые поля — «пусто». Нужен для сборки версии из обобщённого JSONB
+    /// `data` (фаза 4, шаг 5): `CardVersion { генерик из колонок, ..default() }`, затем
+    /// продуктовые поля накатываются через [`CardVersion::set_field`]. `status`/
+    /// `visibility` здесь произвольны — вызывающий всегда задаёт их из своих данных.
+    fn default() -> Self {
+        CardVersion {
+            id: Uuid::nil(),
+            version_label: String::new(),
+            status: VersionStatus::Draft,
+            visibility: Visibility::Public,
+            purpose: String::new(),
+            target_users: String::new(),
+            use_cases: String::new(),
+            prohibited_uses: String::new(),
+            expected_outcome: String::new(),
+            applicability_bounds: String::new(),
+            input_data_types: String::new(),
+            input_data_description: String::new(),
+            output_data_types: String::new(),
+            output_data_description: String::new(),
+            sensitive_data_categories: String::new(),
+            personal_data: false,
+            risk_level: None,
+            human_oversight: None,
+            architecture: String::new(),
+            base_model: None,
+            model_provider: None,
+            model_license: None,
+            license_constraints: String::new(),
+            supported_languages: Vec::new(),
+            supported_modalities: Vec::new(),
+            tags: Vec::new(),
+            change_reason: String::new(),
+            support_process: String::new(),
+            security_requirements: String::new(),
+            external_component_constraints: String::new(),
+            critical_dependencies: Vec::new(),
+            model_usage_mode: String::new(),
+            service_user_roles: Vec::new(),
+            input_validation: String::new(),
+            model_failure_behavior: String::new(),
+            user_action_logging: String::new(),
+            capacity_limits: String::new(),
+            model_artifact_version: String::new(),
+            artifact_location: String::new(),
+            artifact_format: String::new(),
+            infrastructure_requirements: String::new(),
+            training_date: None,
+            training_data: String::new(),
+            test_data: String::new(),
+            model_metrics: String::new(),
+            bias_notes: String::new(),
+            business_owner: String::new(),
+            technical_owner: String::new(),
+            deployment_zone: String::new(),
+            interfaces: Vec::new(),
+            exposure_type: None,
+            used_models: Vec::new(),
+            model_class: None,
+            model_origin: None,
+            used_by_services: Vec::new(),
+            based_on_version_id: None,
+            translations: Translations::default(),
+            created_by: String::new(),
+            created_at: NaiveDate::from_ymd_opt(1970, 1, 1).expect("эпоха 1970-01-01 валидна"),
+            published_at: None,
+            archived_at: None,
+            artifacts: Vec::new(),
+            notes: Vec::new(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RegistryObject {
