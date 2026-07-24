@@ -1,0 +1,142 @@
+//! Схема объекта: описание продуктовых полей ДАННЫМИ (фаза 4, шаг 1).
+//!
+//! Продукт (реестр ИИ, позже — публикации) регистрирует свою [`ObjectSchema`] —
+//! набор [`FieldDescriptor`] (имя/тип/группа/обязательность/переводимость/метки).
+//! Пока это МЕТАДАННЫЕ поверх существующих типизированных полей `CardVersion`:
+//! их отдаёт эндпоинт `/schema`, а движок (валидация из схемы, JSONB-хранение,
+//! динамическая форма) подключается на следующих шагах. Имена полей — camelCase,
+//! совпадают с ключами `translations`/DTO.
+use std::sync::OnceLock;
+
+use serde::Serialize;
+use utoipa::ToSchema;
+
+/// Тип поля — определяет компонент ввода и формат значения.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FieldKind {
+    /// Однострочный текст.
+    Text,
+    /// Многострочный текст (свободное описание).
+    TextArea,
+    /// Флажок (да/нет).
+    Bool,
+    /// Дата.
+    Date,
+    /// Список строк (теги/значения через запятую).
+    List,
+    /// Выбор из фиксированного набора (`enum_options`).
+    Enum,
+    /// Значение из справочника (`reference_kind`).
+    Reference,
+}
+
+/// Описание одного поля версии объекта.
+#[derive(Clone, Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct FieldDescriptor {
+    /// Имя поля (camelCase) — ключ в `translations`/DTO/будущем JSONB `data`.
+    pub name: &'static str,
+    pub kind: FieldKind,
+    /// Семантическая группа (для вёрстки формы), напр. `application`/`data`/`model`.
+    pub group: &'static str,
+    /// Идентификаторы типов объекта, для которых поле ОБЯЗАТЕЛЬНО (пусто — необязательное).
+    pub required_for: Vec<&'static str>,
+    /// Показывать поле только для этих типов объекта (пусто — для всех).
+    pub only_for: Vec<&'static str>,
+    /// Свободнотекстовое переводимое поле (при двуязычной карточке нужен EN).
+    pub translatable: bool,
+    pub label_ru: &'static str,
+    /// Английская метка (заполняется на шаге динамической формы; пока может быть пустой).
+    pub label_en: &'static str,
+    /// Варианты для `FieldKind::Enum`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub enum_options: Option<Vec<&'static str>>,
+    /// Вид справочника для `FieldKind::Reference`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reference_kind: Option<&'static str>,
+}
+
+impl FieldDescriptor {
+    /// Простое текстовое/областное/списочное поле без обязательности и enum-опций.
+    pub fn new(name: &'static str, kind: FieldKind, group: &'static str) -> Self {
+        FieldDescriptor {
+            name,
+            kind,
+            group,
+            required_for: Vec::new(),
+            only_for: Vec::new(),
+            translatable: false,
+            label_ru: name,
+            label_en: "",
+            enum_options: None,
+            reference_kind: None,
+        }
+    }
+    pub fn label(mut self, ru: &'static str) -> Self {
+        self.label_ru = ru;
+        self
+    }
+    pub fn translatable(mut self) -> Self {
+        self.translatable = true;
+        self
+    }
+    pub fn required_for(mut self, types: &[&'static str]) -> Self {
+        self.required_for = types.to_vec();
+        self
+    }
+    pub fn only_for(mut self, types: &[&'static str]) -> Self {
+        self.only_for = types.to_vec();
+        self
+    }
+    pub fn enum_options(mut self, opts: &[&'static str]) -> Self {
+        self.enum_options = Some(opts.to_vec());
+        self
+    }
+}
+
+/// Тип объекта продукта (напр. «ИИ-сервис»/«Модель» или «Статья»/«Монография»).
+#[derive(Clone, Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ObjectTypeDescriptor {
+    pub id: &'static str,
+    pub label_ru: &'static str,
+    pub label_en: &'static str,
+}
+
+/// Схема объекта продукта: типы объектов + описание полей версии.
+#[derive(Clone, Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ObjectSchema {
+    /// Идентификатор продукта (`airegistry`/`publications`).
+    pub product: &'static str,
+    pub object_types: Vec<ObjectTypeDescriptor>,
+    pub fields: Vec<FieldDescriptor>,
+}
+
+impl ObjectSchema {
+    /// Дескриптор поля по имени.
+    pub fn field(&self, name: &str) -> Option<&FieldDescriptor> {
+        self.fields.iter().find(|f| f.name == name)
+    }
+    /// Имена переводимых полей.
+    pub fn translatable_fields(&self) -> Vec<&'static str> {
+        self.fields
+            .iter()
+            .filter(|f| f.translatable)
+            .map(|f| f.name)
+            .collect()
+    }
+}
+
+static SCHEMA: OnceLock<ObjectSchema> = OnceLock::new();
+
+/// Зарегистрировать схему продукта (один раз при старте, в `app::build_app`).
+pub fn set_schema(schema: ObjectSchema) {
+    let _ = SCHEMA.set(schema);
+}
+
+/// Зарегистрированная схема продукта (если задана).
+pub fn schema() -> Option<&'static ObjectSchema> {
+    SCHEMA.get()
+}
