@@ -26,7 +26,7 @@ tokio = { version = "1", features = ["rt", "macros", "sync", "time"] }
 tokio-stream = { version = "0.1", features = ["sync"] }
 # Сессионная аутентификация: JWT-cookie + экстрактор текущего пользователя.
 axum-extra = { version = "0.12", features = ["cookie"] }
-jsonwebtoken = { version = "10", default-features = false, features = [
+jsonwebtoken = { version = "11", default-features = false, features = [
 	"rust_crypto",
 ] }
 # Проверка доступности артефактов-ссылок (linkcheck): HEAD-запрос с блокировкой
