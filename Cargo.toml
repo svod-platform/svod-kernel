@@ -29,3 +29,9 @@ axum-extra = { version = "0.12", features = ["cookie"] }
 jsonwebtoken = { version = "10", default-features = false, features = [
 	"rust_crypto",
 ] }
+# Проверка доступности артефактов-ссылок (linkcheck): HEAD-запрос с блокировкой
+# приватных адресов. Провайдер TLS-крипто ставится процессом (см. app::build_app).
+reqwest = { version = "0.13", default-features = false, features = [
+	"rustls-no-provider",
+	"webpki-roots",
+] }
