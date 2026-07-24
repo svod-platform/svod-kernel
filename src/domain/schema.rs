@@ -55,6 +55,12 @@ pub struct FieldDescriptor {
     /// Вид справочника для `FieldKind::Reference`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reference_kind: Option<&'static str>,
+    /// Поле задаёт ВЛАДЕЛЬЦА объекта: его значение (ФИО/логин) даёт человеку права
+    /// на карточку (`domain::access::owns`). У реестра ИИ это бизнес- и технический
+    /// владелец, у публикаций — например, ответственный автор. Ядро не знает имён
+    /// таких полей, поэтому продукт помечает их здесь.
+    #[serde(default)]
+    pub owner: bool,
 }
 
 impl FieldDescriptor {
@@ -71,6 +77,7 @@ impl FieldDescriptor {
             label_en: "",
             enum_options: None,
             reference_kind: None,
+            owner: false,
         }
     }
     pub fn label(mut self, ru: &'static str) -> Self {
@@ -91,6 +98,11 @@ impl FieldDescriptor {
     }
     pub fn enum_options(mut self, opts: &[&'static str]) -> Self {
         self.enum_options = Some(opts.to_vec());
+        self
+    }
+    /// Пометить поле как «владельческое» (значение даёт права на объект).
+    pub fn owner(mut self) -> Self {
+        self.owner = true;
         self
     }
     /// Пометить поле как значение из справочника `kind` (kind = `FieldKind::Reference`).
@@ -134,6 +146,14 @@ impl ObjectSchema {
     /// Метка поля (RU) — имя поля, если дескриптора нет.
     pub fn label_of<'a>(&'a self, name: &'a str) -> &'a str {
         self.field(name).map(|f| f.label_ru).unwrap_or(name)
+    }
+    /// Имена полей, задающих владельца объекта.
+    pub fn owner_fields(&self) -> Vec<&'static str> {
+        self.fields
+            .iter()
+            .filter(|f| f.owner)
+            .map(|f| f.name)
+            .collect()
     }
     /// Имена переводимых полей, видимых для типа объекта (`only_for` пуст = для всех).
     pub fn translatable_for(&self, type_id: &str) -> Vec<&'static str> {

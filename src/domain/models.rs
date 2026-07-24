@@ -38,6 +38,9 @@ pub fn version_translatable_pairs(
         .map(|name| {
             let val = match v.get_field(name) {
                 serde_json::Value::String(s) => s,
+                // Поле не задано — «пусто» (иначе Null дал бы строку "null",
+                // и незаполненное поле требовало бы перевода).
+                serde_json::Value::Null => String::new(),
                 other => other.to_string(),
             };
             (name, val)
@@ -260,6 +263,10 @@ pub struct AuditEvent {
     pub detail: Option<String>,
 }
 
+/// Версия карточки: генерик-поля жизненного цикла + ПРОДУКТОВЫЕ поля, которые
+/// в JSON лежат на верхнем уровне рядом с ними. Состав продуктовых полей описан
+/// эндпоинтом `GET /api/v1/schema` (он же — источник формы на фронте), поэтому
+/// здесь они не перечислены.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CardVersion {
@@ -267,115 +274,6 @@ pub struct CardVersion {
     pub version_label: String,
     pub status: VersionStatus,
     pub visibility: Visibility,
-    pub purpose: String,
-    // Блок «Назначение и применение» (фаза 1). Свободнотекстовые, переводимые.
-    #[serde(default)]
-    pub target_users: String,
-    #[serde(default)]
-    pub use_cases: String,
-    #[serde(default)]
-    pub prohibited_uses: String,
-    #[serde(default)]
-    pub expected_outcome: String,
-    #[serde(default)]
-    pub applicability_bounds: String,
-    // Блок «Данные, входы и выходы» (фаза 1). Тексты переводимые; personal_data — флаг.
-    #[serde(default)]
-    pub input_data_types: String,
-    #[serde(default)]
-    pub input_data_description: String,
-    #[serde(default)]
-    pub output_data_types: String,
-    #[serde(default)]
-    pub output_data_description: String,
-    #[serde(default)]
-    pub sensitive_data_categories: String,
-    #[serde(default)]
-    pub personal_data: bool,
-    // Блок «Риски» (фаза 1). Перечисления, не переводятся.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub risk_level: Option<RiskLevel>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub human_oversight: Option<HumanOversight>,
-    // Блок «ИИ-модель: происхождение/архитектура/лицензия» (фаза 1, только для моделей).
-    // architecture и license_constraints — переводимые; остальное — нет.
-    #[serde(default)]
-    pub architecture: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub base_model: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub model_provider: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub model_license: Option<String>,
-    #[serde(default)]
-    pub license_constraints: String,
-    #[serde(default)]
-    pub supported_languages: Vec<String>,
-    #[serde(default)]
-    pub supported_modalities: Vec<String>,
-    // Блок «Общие поля» (фаза 2). Тексты переводимые; tags/critical_dependencies — списки.
-    #[serde(default)]
-    pub tags: Vec<String>,
-    #[serde(default)]
-    pub change_reason: String,
-    #[serde(default)]
-    pub support_process: String,
-    #[serde(default)]
-    pub security_requirements: String,
-    #[serde(default)]
-    pub external_component_constraints: String,
-    #[serde(default)]
-    pub critical_dependencies: Vec<String>,
-    // Блок «ИИ-сервис» (фаза 2, только для сервисов). Тексты переводимые; роли — список.
-    #[serde(default)]
-    pub model_usage_mode: String,
-    #[serde(default)]
-    pub service_user_roles: Vec<String>,
-    #[serde(default)]
-    pub input_validation: String,
-    #[serde(default)]
-    pub model_failure_behavior: String,
-    #[serde(default)]
-    pub user_action_logging: String,
-    #[serde(default)]
-    pub capacity_limits: String,
-    // Блок «ИИ-модель: артефакт» (фаза 2, только для моделей).
-    #[serde(default)]
-    pub model_artifact_version: String,
-    #[serde(default)]
-    pub artifact_location: String,
-    #[serde(default)]
-    pub artifact_format: String,
-    #[serde(default)]
-    pub infrastructure_requirements: String,
-    // Блок «ИИ-модель: обучение и оценка» (фаза 2, только для моделей).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub training_date: Option<NaiveDate>,
-    #[serde(default)]
-    pub training_data: String,
-    #[serde(default)]
-    pub test_data: String,
-    #[serde(default)]
-    pub model_metrics: String,
-    #[serde(default)]
-    pub bias_notes: String,
-    pub business_owner: String,
-    pub technical_owner: String,
-    pub deployment_zone: String,
-    // типоспецифика ИИ-сервиса
-    #[serde(default)]
-    pub interfaces: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub exposure_type: Option<String>,
-    #[serde(default)]
-    pub used_models: Vec<String>,
-    // типоспецифика модели
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub model_class: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub model_origin: Option<String>,
-    #[serde(default)]
-    pub used_by_services: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub based_on_version_id: Option<Uuid>,
     /// Переводы свободнотекстовых полей версии (локаль → поле → значение).
@@ -390,71 +288,25 @@ pub struct CardVersion {
     pub archived_at: Option<NaiveDate>,
     pub artifacts: Vec<VersionArtifact>,
     pub notes: Vec<ReviewNote>,
+    /// ПРОДУКТОВЫЕ поля версии (фаза 4, шаг 7): карта camelCase-имя → значение.
+    /// Ядро их не перечисляет — состав объявляет схема продукта (`ObjectSchema`),
+    /// хранятся они в JSONB-колонке `data` (шаг 5). `serde(flatten)` сохраняет
+    /// ПРЕЖНЮЮ форму JSON: поля лежат на верхнем уровне версии, как и раньше,
+    /// поэтому фронт и внешние потребители изменений не замечают.
+    #[serde(flatten)]
+    #[schema(ignore)]
+    pub data: serde_json::Map<String, serde_json::Value>,
 }
 
 impl Default for CardVersion {
-    /// Пустая версия: генерик-поля — нейтральные заглушки (перекрываются вызывающим),
-    /// все продуктовые поля — «пусто». Нужен для сборки версии из обобщённого JSONB
-    /// `data` (фаза 4, шаг 5): `CardVersion { генерик из колонок, ..default() }`, затем
-    /// продуктовые поля накатываются через [`CardVersion::set_field`]. `status`/
-    /// `visibility` здесь произвольны — вызывающий всегда задаёт их из своих данных.
+    /// Пустая версия: генерик-поля — нейтральные заглушки (перекрываются
+    /// вызывающим), продуктовых полей нет вовсе (`data` пуста).
     fn default() -> Self {
         CardVersion {
             id: Uuid::nil(),
             version_label: String::new(),
             status: VersionStatus::Draft,
             visibility: Visibility::Public,
-            purpose: String::new(),
-            target_users: String::new(),
-            use_cases: String::new(),
-            prohibited_uses: String::new(),
-            expected_outcome: String::new(),
-            applicability_bounds: String::new(),
-            input_data_types: String::new(),
-            input_data_description: String::new(),
-            output_data_types: String::new(),
-            output_data_description: String::new(),
-            sensitive_data_categories: String::new(),
-            personal_data: false,
-            risk_level: None,
-            human_oversight: None,
-            architecture: String::new(),
-            base_model: None,
-            model_provider: None,
-            model_license: None,
-            license_constraints: String::new(),
-            supported_languages: Vec::new(),
-            supported_modalities: Vec::new(),
-            tags: Vec::new(),
-            change_reason: String::new(),
-            support_process: String::new(),
-            security_requirements: String::new(),
-            external_component_constraints: String::new(),
-            critical_dependencies: Vec::new(),
-            model_usage_mode: String::new(),
-            service_user_roles: Vec::new(),
-            input_validation: String::new(),
-            model_failure_behavior: String::new(),
-            user_action_logging: String::new(),
-            capacity_limits: String::new(),
-            model_artifact_version: String::new(),
-            artifact_location: String::new(),
-            artifact_format: String::new(),
-            infrastructure_requirements: String::new(),
-            training_date: None,
-            training_data: String::new(),
-            test_data: String::new(),
-            model_metrics: String::new(),
-            bias_notes: String::new(),
-            business_owner: String::new(),
-            technical_owner: String::new(),
-            deployment_zone: String::new(),
-            interfaces: Vec::new(),
-            exposure_type: None,
-            used_models: Vec::new(),
-            model_class: None,
-            model_origin: None,
-            used_by_services: Vec::new(),
             based_on_version_id: None,
             translations: Translations::default(),
             created_by: String::new(),
@@ -463,6 +315,7 @@ impl Default for CardVersion {
             archived_at: None,
             artifacts: Vec::new(),
             notes: Vec::new(),
+            data: serde_json::Map::new(),
         }
     }
 }
@@ -501,142 +354,28 @@ pub struct RegistryObject {
 }
 
 impl CardVersion {
-    /// Значение продуктового поля по camelCase-имени как JSON (обобщённый доступ для
-    /// схема-движка: динамическая форма, валидация). Пока читает типизированные поля;
-    /// когда продуктовые поля переедут в JSONB `data`, тело станет `self.data[name]`.
-    /// Неизвестное имя → `Null`.
+    /// Значение продуктового поля по camelCase-имени (обобщённый доступ для
+    /// схема-движка: динамическая форма, валидация, хранение). Неизвестное имя
+    /// или отсутствующий ключ → `Null`.
     pub fn get_field(&self, name: &str) -> serde_json::Value {
-        use serde_json::to_value as v;
-        let r = match name {
-            "purpose" => v(&self.purpose),
-            "targetUsers" => v(&self.target_users),
-            "useCases" => v(&self.use_cases),
-            "prohibitedUses" => v(&self.prohibited_uses),
-            "expectedOutcome" => v(&self.expected_outcome),
-            "applicabilityBounds" => v(&self.applicability_bounds),
-            "inputDataTypes" => v(&self.input_data_types),
-            "inputDataDescription" => v(&self.input_data_description),
-            "outputDataTypes" => v(&self.output_data_types),
-            "outputDataDescription" => v(&self.output_data_description),
-            "sensitiveDataCategories" => v(&self.sensitive_data_categories),
-            "personalData" => v(self.personal_data),
-            "riskLevel" => v(self.risk_level),
-            "humanOversight" => v(self.human_oversight),
-            "architecture" => v(&self.architecture),
-            "baseModel" => v(&self.base_model),
-            "modelProvider" => v(&self.model_provider),
-            "modelLicense" => v(&self.model_license),
-            "licenseConstraints" => v(&self.license_constraints),
-            "supportedLanguages" => v(&self.supported_languages),
-            "supportedModalities" => v(&self.supported_modalities),
-            "changeReason" => v(&self.change_reason),
-            "supportProcess" => v(&self.support_process),
-            "securityRequirements" => v(&self.security_requirements),
-            "externalComponentConstraints" => v(&self.external_component_constraints),
-            "criticalDependencies" => v(&self.critical_dependencies),
-            "tags" => v(&self.tags),
-            "modelUsageMode" => v(&self.model_usage_mode),
-            "serviceUserRoles" => v(&self.service_user_roles),
-            "inputValidation" => v(&self.input_validation),
-            "modelFailureBehavior" => v(&self.model_failure_behavior),
-            "userActionLogging" => v(&self.user_action_logging),
-            "capacityLimits" => v(&self.capacity_limits),
-            "interfaces" => v(&self.interfaces),
-            "exposureType" => v(&self.exposure_type),
-            "usedModels" => v(&self.used_models),
-            "modelArtifactVersion" => v(&self.model_artifact_version),
-            "artifactLocation" => v(&self.artifact_location),
-            "artifactFormat" => v(&self.artifact_format),
-            "infrastructureRequirements" => v(&self.infrastructure_requirements),
-            "trainingDate" => v(self.training_date),
-            "trainingData" => v(&self.training_data),
-            "testData" => v(&self.test_data),
-            "modelMetrics" => v(&self.model_metrics),
-            "biasNotes" => v(&self.bias_notes),
-            "businessOwner" => v(&self.business_owner),
-            "technicalOwner" => v(&self.technical_owner),
-            "deploymentZone" => v(&self.deployment_zone),
-            "modelClass" => v(&self.model_class),
-            "modelOrigin" => v(&self.model_origin),
-            "usedByServices" => v(&self.used_by_services),
-            _ => Ok(serde_json::Value::Null),
-        };
-        r.unwrap_or(serde_json::Value::Null)
+        self.data
+            .get(name)
+            .cloned()
+            .unwrap_or(serde_json::Value::Null)
     }
 
-    /// Записать продуктовое поле по camelCase-имени из JSON. `true` — если имя
-    /// известно и значение подошло по типу. Обобщённый setter для схема-движка.
+    /// Записать продуктовое поле по имени. `Null` удаляет ключ (поле «не задано»).
+    /// Возвращает `true` — набор полей задаёт схема продукта, а не ядро, поэтому
+    /// отказывать по имени здесь нечему (валидация — по схеме, в каталоге).
     pub fn set_field(&mut self, name: &str, val: serde_json::Value) -> bool {
-        use serde_json::from_value as fv;
-        macro_rules! set {
-            ($f:expr) => {
-                match fv(val) {
-                    Ok(x) => {
-                        $f = x;
-                        true
-                    }
-                    Err(_) => false,
-                }
-            };
+        if val.is_null() {
+            self.data.remove(name);
+        } else {
+            self.data.insert(name.to_string(), val);
         }
-        match name {
-            "purpose" => set!(self.purpose),
-            "targetUsers" => set!(self.target_users),
-            "useCases" => set!(self.use_cases),
-            "prohibitedUses" => set!(self.prohibited_uses),
-            "expectedOutcome" => set!(self.expected_outcome),
-            "applicabilityBounds" => set!(self.applicability_bounds),
-            "inputDataTypes" => set!(self.input_data_types),
-            "inputDataDescription" => set!(self.input_data_description),
-            "outputDataTypes" => set!(self.output_data_types),
-            "outputDataDescription" => set!(self.output_data_description),
-            "sensitiveDataCategories" => set!(self.sensitive_data_categories),
-            "personalData" => set!(self.personal_data),
-            "riskLevel" => set!(self.risk_level),
-            "humanOversight" => set!(self.human_oversight),
-            "architecture" => set!(self.architecture),
-            "baseModel" => set!(self.base_model),
-            "modelProvider" => set!(self.model_provider),
-            "modelLicense" => set!(self.model_license),
-            "licenseConstraints" => set!(self.license_constraints),
-            "supportedLanguages" => set!(self.supported_languages),
-            "supportedModalities" => set!(self.supported_modalities),
-            "changeReason" => set!(self.change_reason),
-            "supportProcess" => set!(self.support_process),
-            "securityRequirements" => set!(self.security_requirements),
-            "externalComponentConstraints" => set!(self.external_component_constraints),
-            "criticalDependencies" => set!(self.critical_dependencies),
-            "tags" => set!(self.tags),
-            "modelUsageMode" => set!(self.model_usage_mode),
-            "serviceUserRoles" => set!(self.service_user_roles),
-            "inputValidation" => set!(self.input_validation),
-            "modelFailureBehavior" => set!(self.model_failure_behavior),
-            "userActionLogging" => set!(self.user_action_logging),
-            "capacityLimits" => set!(self.capacity_limits),
-            "interfaces" => set!(self.interfaces),
-            "exposureType" => set!(self.exposure_type),
-            "usedModels" => set!(self.used_models),
-            "modelArtifactVersion" => set!(self.model_artifact_version),
-            "artifactLocation" => set!(self.artifact_location),
-            "artifactFormat" => set!(self.artifact_format),
-            "infrastructureRequirements" => set!(self.infrastructure_requirements),
-            "trainingDate" => set!(self.training_date),
-            "trainingData" => set!(self.training_data),
-            "testData" => set!(self.test_data),
-            "modelMetrics" => set!(self.model_metrics),
-            "biasNotes" => set!(self.bias_notes),
-            "businessOwner" => set!(self.business_owner),
-            "technicalOwner" => set!(self.technical_owner),
-            "deploymentZone" => set!(self.deployment_zone),
-            "modelClass" => set!(self.model_class),
-            "modelOrigin" => set!(self.model_origin),
-            "usedByServices" => set!(self.used_by_services),
-            _ => false,
-        }
+        true
     }
 
-    /// Пусто ли поле по имени — обобщённо через `get_field` (для проверки
-    /// обязательных полей из схемы). Пусто = null / пустая строка / пустой список.
     pub fn is_field_blank(&self, name: &str) -> bool {
         match self.get_field(name) {
             serde_json::Value::Null => true,
