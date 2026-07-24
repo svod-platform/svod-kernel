@@ -13,8 +13,14 @@ use crate::domain::models::{
 };
 use crate::error::ApiResult;
 
+// Порт хранилища раскладывается на суб-порты по фиче (см. `Repo`). Пока вынесены
+// три ведущих: объекты/каталог, уведомления, настройки. Остальные фичи мигрируют
+// в свои суб-порты тем же паттерном (некоторые требуют перегруппировки методов в
+// реализациях). Плагин зависит от своего суб-порта, а не от всего `Repo`.
+
+/// Суб-порт: объекты/каталог (агрегат объект+версии+артефакты+замечания+аудит).
 #[async_trait]
-pub trait Repo: Send + Sync {
+pub trait ObjectRepo: Send + Sync {
     async fn list(&self) -> ApiResult<Vec<RegistryObject>>;
     async fn get(&self, id: Uuid) -> ApiResult<Option<RegistryObject>>;
     async fn code_exists(&self, code: &str) -> ApiResult<bool>;
@@ -27,7 +33,11 @@ pub trait Repo: Send + Sync {
     /// Полное удаление объекта (каскадом — версии/артефакты/замечания/аудит/доступы).
     /// Возвращает `true`, если объект существовал. Только для админ-раздела.
     async fn delete_object(&self, id: Uuid) -> ApiResult<bool>;
+}
 
+/// Суб-порт: in-app уведомления (порт плагина `notifications`).
+#[async_trait]
+pub trait NotificationRepo: Send + Sync {
     /// Сохранить уведомления (по одному на получателя). Best-effort на стороне вызова.
     async fn insert_notifications(&self, rows: Vec<Notification>) -> ApiResult<()>;
     /// Уведомления получателя — свежие сначала.
@@ -36,12 +46,21 @@ pub trait Repo: Send + Sync {
     async fn mark_notifications_read(&self, recipient: &str) -> ApiResult<()>;
     /// Удалить все уведомления получателя.
     async fn clear_notifications(&self, recipient: &str) -> ApiResult<()>;
+}
 
+/// Суб-порт: системные настройки (key/value).
+#[async_trait]
+pub trait SettingsRepo: Send + Sync {
     /// Все системные настройки (key/value). Отсутствующие ключи → дефолты в домене.
     async fn get_settings(&self) -> ApiResult<HashMap<String, String>>;
     /// Upsert набора настроек (по ключу).
     async fn put_settings(&self, kv: Vec<(String, String)>) -> ApiResult<()>;
+}
 
+/// Порт хранилища — агрегат суб-портов ∪ ещё не вынесенные методы (мигрируют в
+/// свои суб-порты по мере разбора). Реализации — в `infrastructure`.
+#[async_trait]
+pub trait Repo: ObjectRepo + NotificationRepo + SettingsRepo + Send + Sync {
     /// Локальные записи справочника (origin=Local). `kind=None` — все виды.
     async fn list_reference_entries(&self, kind: Option<&str>) -> ApiResult<Vec<ReferenceEntry>>;
     /// Поиск активных записей справочника вида `kind` по подстроке подписи — для
