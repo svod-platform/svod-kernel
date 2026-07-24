@@ -103,12 +103,18 @@ pub fn owns(obj: &RegistryObject, user: &AuthUser) -> bool {
         return false;
     }
     let by_name = |s: &str| !s.trim().is_empty() && s == user.name;
+    // Владельческие поля версии объявляет схема продукта (`.owner()`): у реестра ИИ
+    // это бизнес-/технический владелец, у другого продукта — свои. Ядро имён не знает.
+    let owner_fields = crate::domain::schema::schema()
+        .map(|s| s.owner_fields())
+        .unwrap_or_default();
     obj.versions.iter().any(|v| v.created_by == user.sub)
         || by_name(&obj.owner)
-        || obj
-            .versions
-            .iter()
-            .any(|v| by_name(&v.business_owner) || by_name(&v.technical_owner))
+        || obj.versions.iter().any(|v| {
+            owner_fields
+                .iter()
+                .any(|f| v.get_field(f).as_str().is_some_and(by_name))
+        })
 }
 
 /// «Полный» доступ к содержимому объекта: модератор/админ или владелец.
