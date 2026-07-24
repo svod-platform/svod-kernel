@@ -93,6 +93,12 @@ impl FieldDescriptor {
         self.enum_options = Some(opts.to_vec());
         self
     }
+    /// Пометить поле как значение из справочника `kind` (kind = `FieldKind::Reference`).
+    pub fn reference(mut self, kind: &'static str) -> Self {
+        self.kind = FieldKind::Reference;
+        self.reference_kind = Some(kind);
+        self
+    }
 }
 
 /// Тип объекта продукта (напр. «ИИ-сервис»/«Модель» или «Статья»/«Монография»).
