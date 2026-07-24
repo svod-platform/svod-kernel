@@ -5,4 +5,5 @@ pub mod lifecycle;
 pub mod models;
 pub mod reference;
 pub mod repository;
+pub mod schema;
 pub mod settings;
