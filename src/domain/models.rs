@@ -200,6 +200,16 @@ pub enum ObjectType {
     Model,
 }
 
+impl ObjectType {
+    /// Строковый идентификатор типа (совпадает с id в схеме продукта и serde).
+    pub fn id(self) -> &'static str {
+        match self {
+            ObjectType::AiService => "ai_service",
+            ObjectType::Model => "model",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum OperationalStatus {
@@ -517,6 +527,28 @@ pub struct RegistryObject {
     pub archived_at: Option<NaiveDate>,
     pub versions: Vec<CardVersion>,
     pub audit: Vec<AuditEvent>,
+}
+
+impl CardVersion {
+    /// Пусто ли поле по camelCase-имени — для проверки обязательных полей из схемы
+    /// (`missing_required_fields`). Покрывает поля, которые могут быть обязательными;
+    /// шаг 3 (JSONB `data`) заменит это на общий доступ по имени.
+    pub fn is_field_blank(&self, name: &str) -> bool {
+        let text = |s: &str| s.trim().is_empty();
+        let opt = |s: &Option<String>| s.as_deref().unwrap_or("").trim().is_empty();
+        match name {
+            "purpose" => text(&self.purpose),
+            "businessOwner" => text(&self.business_owner),
+            "technicalOwner" => text(&self.technical_owner),
+            "deploymentZone" => text(&self.deployment_zone),
+            "exposureType" => opt(&self.exposure_type),
+            "interfaces" => self.interfaces.is_empty(),
+            "modelClass" => opt(&self.model_class),
+            "modelOrigin" => opt(&self.model_origin),
+            // Необязательные поля через эту проверку не проходят (в схеме required_for пуст).
+            _ => false,
+        }
+    }
 }
 
 impl RegistryObject {
