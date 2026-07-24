@@ -125,18 +125,25 @@ pub fn available_actions(status: VersionStatus, role: Role) -> Vec<VersionAction
 }
 
 /// Проверка обязательных полей перед передачей версии на проверку.
-/// При двуязычной карточке (`bilingual`) английские варианты свободнотекстовых
-/// полей версии также обязательны.
+///
+/// Набор обязательных полей и их метки берутся из СХЕМЫ продукта (`schema`):
+/// поле обязательно, если его `required_for` содержит тип объекта. При двуязычной
+/// карточке (`bilingual`) английские варианты заполненных переводимых полей версии
+/// также обязательны. Проверка «пусто» — через `CardVersion::is_field_blank` (шаг 3
+/// обобщит её на JSONB `data`).
 pub fn missing_required_fields(
+    schema: &crate::domain::schema::ObjectSchema,
     object_type: ObjectType,
     bilingual: bool,
     v: &CardVersion,
 ) -> Vec<String> {
-    let mut miss = Vec::new();
-    let blank = |s: &str| s.trim().is_empty();
-    if blank(&v.purpose) {
-        miss.push("Назначение".into());
-    }
+    let type_id = object_type.id();
+    let mut miss: Vec<String> = schema
+        .fields
+        .iter()
+        .filter(|f| f.required_for.contains(&type_id) && v.is_field_blank(f.name))
+        .map(|f| f.label_ru.to_string())
+        .collect();
     // При двуязычной карточке английский вариант обязателен для каждого ЗАПОЛНЕННОГО
     // переводимого поля версии.
     if bilingual {
@@ -148,33 +155,6 @@ pub fn missing_required_fields(
             miss.push(format!("{} (англ.)", crate::domain::models::field_label(f)));
         }
     }
-    if blank(&v.business_owner) {
-        miss.push("Бизнес-владелец".into());
-    }
-    if blank(&v.technical_owner) {
-        miss.push("Технический владелец".into());
-    }
-    if blank(&v.deployment_zone) {
-        miss.push("Контур размещения".into());
-    }
-    match object_type {
-        ObjectType::AiService => {
-            if v.exposure_type.as_deref().unwrap_or("").trim().is_empty() {
-                miss.push("Тип экспонирования".into());
-            }
-            if v.interfaces.is_empty() {
-                miss.push("Используемые интерфейсы".into());
-            }
-        }
-        ObjectType::Model => {
-            if v.model_class.as_deref().unwrap_or("").trim().is_empty() {
-                miss.push("Класс модели".into());
-            }
-            if v.model_origin.as_deref().unwrap_or("").trim().is_empty() {
-                miss.push("Происхождение модели".into());
-            }
-        }
-    }
     miss
 }
 
@@ -182,75 +162,6 @@ pub fn missing_required_fields(
 mod tests {
     use super::*;
     use crate::domain::models::*;
-    use uuid::Uuid;
-
-    fn blank_version() -> CardVersion {
-        CardVersion {
-            id: Uuid::new_v4(),
-            version_label: "0.1".into(),
-            status: VersionStatus::Draft,
-            visibility: Visibility::AuthorAdminOnly,
-            purpose: String::new(),
-            target_users: String::new(),
-            use_cases: String::new(),
-            prohibited_uses: String::new(),
-            expected_outcome: String::new(),
-            applicability_bounds: String::new(),
-            input_data_types: String::new(),
-            input_data_description: String::new(),
-            output_data_types: String::new(),
-            output_data_description: String::new(),
-            sensitive_data_categories: String::new(),
-            personal_data: false,
-            risk_level: None,
-            human_oversight: None,
-            architecture: String::new(),
-            base_model: None,
-            model_provider: None,
-            model_license: None,
-            license_constraints: String::new(),
-            supported_languages: vec![],
-            supported_modalities: vec![],
-            tags: vec![],
-            change_reason: String::new(),
-            support_process: String::new(),
-            security_requirements: String::new(),
-            external_component_constraints: String::new(),
-            critical_dependencies: vec![],
-            model_usage_mode: String::new(),
-            service_user_roles: vec![],
-            input_validation: String::new(),
-            model_failure_behavior: String::new(),
-            user_action_logging: String::new(),
-            capacity_limits: String::new(),
-            model_artifact_version: String::new(),
-            artifact_location: String::new(),
-            artifact_format: String::new(),
-            infrastructure_requirements: String::new(),
-            training_date: None,
-            training_data: String::new(),
-            test_data: String::new(),
-            model_metrics: String::new(),
-            bias_notes: String::new(),
-            business_owner: String::new(),
-            technical_owner: String::new(),
-            deployment_zone: String::new(),
-            interfaces: vec![],
-            exposure_type: None,
-            used_models: vec![],
-            model_class: None,
-            model_origin: None,
-            used_by_services: vec![],
-            based_on_version_id: None,
-            translations: Translations::new(),
-            created_by: "u".into(),
-            created_at: chrono::NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(),
-            published_at: None,
-            archived_at: None,
-            artifacts: vec![],
-            notes: vec![],
-        }
-    }
 
     #[test]
     fn editable_only_in_draft_and_rework() {
@@ -289,63 +200,6 @@ mod tests {
         assert!(available_actions(VersionStatus::InReview, Role::Reader).is_empty());
     }
 
-    #[test]
-    fn missing_fields_for_service() {
-        let mut v = blank_version();
-        // пустой сервис — не хватает всех обязательных + типоспецифичных
-        let miss = missing_required_fields(ObjectType::AiService, false, &v);
-        assert!(miss.contains(&"Назначение".to_string()));
-        assert!(miss.contains(&"Используемые интерфейсы".to_string()));
-        assert!(miss.contains(&"Тип экспонирования".to_string()));
-        // заполнили — пусто
-        v.purpose = "p".into();
-        v.business_owner = "b".into();
-        v.technical_owner = "t".into();
-        v.deployment_zone = "d".into();
-        v.exposure_type = Some("ext".into());
-        v.interfaces = vec!["REST".into()];
-        assert!(missing_required_fields(ObjectType::AiService, false, &v).is_empty());
-    }
-
-    #[test]
-    fn missing_fields_for_model_type_specific() {
-        let v = blank_version();
-        let miss = missing_required_fields(ObjectType::Model, false, &v);
-        assert!(miss.contains(&"Класс модели".to_string()));
-        assert!(miss.contains(&"Происхождение модели".to_string()));
-        // у модели НЕ требуются интерфейсы/экспонирование
-        assert!(!miss.contains(&"Тип экспонирования".to_string()));
-    }
-
-    #[test]
-    fn bilingual_requires_english_purpose() {
-        let mut v = blank_version();
-        v.purpose = "p".into();
-        v.business_owner = "b".into();
-        v.technical_owner = "t".into();
-        v.deployment_zone = "d".into();
-        v.model_class = Some("cls".into());
-        v.model_origin = Some("orig".into());
-        // русские поля заполнены → при одноязычной карточке пусто
-        assert!(missing_required_fields(ObjectType::Model, false, &v).is_empty());
-        // при двуязычной — не хватает английского назначения
-        let miss = missing_required_fields(ObjectType::Model, true, &v);
-        assert!(miss.contains(&"Назначение (англ.)".to_string()));
-        v.translations
-            .entry("en".into())
-            .or_default()
-            .insert("purpose".into(), "p-en".into());
-        assert!(missing_required_fields(ObjectType::Model, true, &v).is_empty());
-        // Заполнили новое поле блока 04 по-русски → при двуязычной карточке нужен его EN.
-        v.target_users = "абитуриенты".into();
-        let miss = missing_required_fields(ObjectType::Model, true, &v);
-        assert!(miss.contains(&"Целевые пользователи (англ.)".to_string()));
-        // пустые поля EN не требуют
-        assert!(!miss.contains(&"Основные сценарии использования (англ.)".to_string()));
-        v.translations
-            .get_mut("en")
-            .unwrap()
-            .insert("targetUsers".into(), "applicants".into());
-        assert!(missing_required_fields(ObjectType::Model, true, &v).is_empty());
-    }
+    // Тесты `missing_required_fields` (зависят от схемы продукта) вынесены в
+    // `airegistry-api/tests/validation.rs`, где доступна `ai_schema`.
 }
