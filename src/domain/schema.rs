@@ -139,7 +139,7 @@ pub struct GroupDescriptor {
 #[derive(Clone, Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ObjectSchema {
-    /// Идентификатор продукта (`airegistry`/`publications`).
+    /// Идентификатор продукта (`airegistry`/`repo`).
     pub product: &'static str,
     pub object_types: Vec<ObjectTypeDescriptor>,
     /// Группы полей в порядке отображения (блоки карточки/формы).
