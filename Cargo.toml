@@ -45,3 +45,17 @@ lettre = { version = "0.11", default-features = false, features = [
 	"tokio1-rustls-tls",
 ] }
 anyhow = "1"
+# Слой CORS в обвязке запуска.
+tower-http = { version = "0.7", features = ["cors", "trace"] }
+# Ручка хранилища (`storage`): тип пула соединений — общий словарь платформы,
+# чтобы каждый плагин мог принести СВОИ таблицы и запросы, а не дописывать их
+# в общий репозиторий продукта.
+diesel = { version = "2.3", default-features = false, features = [
+	"postgres_backend",
+	"uuid",
+	"chrono",
+	"serde_json",
+	"64-column-tables",
+] }
+diesel-async = { version = "0.9", features = ["postgres", "deadpool"] }
+serde_plain = "1"
