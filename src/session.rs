@@ -73,7 +73,7 @@ pub fn decode_token(token: &str) -> Option<AuthUser> {
     Some(AuthUser {
         sub: data.claims.sub,
         name: data.claims.name,
-        role: Role::parse(&data.claims.role)?,
+        role: Role::new(data.claims.role),
     })
 }
 
@@ -96,7 +96,7 @@ where
             .unwrap_or_else(|| AuthUser {
                 sub: String::new(),
                 name: "Гость".into(),
-                role: Role::Guest,
+                role: Role::new(crate::authz::anonymous()),
             });
         Ok(CurrentUser(user))
     }

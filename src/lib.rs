@@ -8,14 +8,25 @@
 //! на него опираются и продукт `airegistry-api`, и плагины платформы.
 use std::sync::Arc;
 
+pub mod authorship;
+pub mod authz;
+pub mod blobs;
 pub mod directory;
 pub mod domain;
 pub mod error;
 pub mod events;
 pub mod linkcheck;
+pub mod migrations;
+pub mod platform;
 pub mod plugin;
+pub mod search;
 pub mod session;
+pub mod suggestions;
 
-/// Состояние приложения для axum — порт хранилища за trait-объектом.
-/// Общий тип для продукта и плагинов (роутеры плагинов — `Router<AppState>`).
-pub type AppState = Arc<dyn domain::repository::Repo>;
+/// Состояние приложения для axum — реестр служб платформы.
+///
+/// Раньше это был `Arc<dyn Repo>` — агрегат всех портов, из-за которого ядро
+/// знало домены всех плагинов. Теперь общий тип не несёт доменных методов:
+/// плагин достаёт СВОИ порты (`Platform::require`) и собирает свой контекст,
+/// который получает через `FromRef` (фаза 6, шаг 2).
+pub type AppState = Arc<platform::Platform>;

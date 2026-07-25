@@ -183,8 +183,7 @@ pub fn subscribe() -> broadcast::Receiver<Event> {
 type NotifyFuture<'a> = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>>;
 
 /// Обработчик материализации: (состояние, событие, логин инициатора) → работа.
-pub type Notifier =
-    Box<dyn for<'a> Fn(&'a crate::AppState, &'a Event, &'a str) -> NotifyFuture<'a> + Send + Sync>;
+pub type Notifier = Box<dyn for<'a> Fn(&'a Event, &'a str) -> NotifyFuture<'a> + Send + Sync>;
 
 static NOTIFIER: OnceLock<Notifier> = OnceLock::new();
 
@@ -194,8 +193,8 @@ pub fn set_notifier(f: Notifier) {
 }
 
 /// Материализовать событие в уведомления адресатам (no-op без регистрации).
-pub async fn notify(state: &crate::AppState, ev: &Event, actor_sub: &str) {
+pub async fn notify(ev: &Event, actor_sub: &str) {
     if let Some(f) = NOTIFIER.get() {
-        f(state, ev, actor_sub).await;
+        f(ev, actor_sub).await;
     }
 }

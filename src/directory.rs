@@ -1,10 +1,16 @@
-//! Справочник учётных записей за швом (фаза 4, шаг 6).
+//! Справочник людей за швом (фаза 6).
 //!
-//! Плагинам каталога нужно знать «есть ли такой пользователь» и «как его зовут»
-//! (выдача персонального доступа к объекту). Сам справочник — продуктовая тема:
-//! встроенные аккаунты, локальные пользователи БД, директория MDM. Поэтому здесь
-//! только МИНИМАЛЬНЫЙ контракт, а реализацию регистрирует продукт при старте
-//! ([`set_provider`] в `app::build_app`). Не зарегистрирован — справочник пуст.
+//! Плагинам нужно знать «есть ли такой пользователь» и «как его зовут» — например,
+//! каталогу при выдаче персонального доступа. Откуда берутся люди, знает только
+//! продукт: встроенные учётки, локальные пользователи из БД, директория MDM.
+//! Поэтому здесь лишь МИНИМАЛЬНЫЙ контракт, а источник регистрирует хост при
+//! старте ([`set_provider`]). Не зарегистрирован — справочник пуст.
+//!
+//! Провайдер асинхронный: источники ходят в БД. Раньше шов был синхронным, и
+//! каталогу приходилось лезть в порт учёток напрямую — сцепка, которую прятал
+//! общий агрегат хранилища.
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::OnceLock;
 
 /// Запись справочника: логин и отображаемое имя.
@@ -14,21 +20,30 @@ pub struct DirectoryEntry {
     pub name: String,
 }
 
-static PROVIDER: OnceLock<fn() -> Vec<DirectoryEntry>> = OnceLock::new();
+type Entries = Pin<Box<dyn Future<Output = Vec<DirectoryEntry>> + Send>>;
+
+/// Источник справочника, регистрируемый продуктом.
+pub type Provider = Box<dyn Fn() -> Entries + Send + Sync>;
+
+static PROVIDER: OnceLock<Provider> = OnceLock::new();
 
 /// Зарегистрировать источник справочника (один раз при старте).
-pub fn set_provider(f: fn() -> Vec<DirectoryEntry>) {
+pub fn set_provider(f: Provider) {
     let _ = PROVIDER.set(f);
 }
 
 /// Все известные учётки (пусто, если источник не зарегистрирован).
-pub fn entries() -> Vec<DirectoryEntry> {
-    PROVIDER.get().map(|f| f()).unwrap_or_default()
+pub async fn entries() -> Vec<DirectoryEntry> {
+    match PROVIDER.get() {
+        Some(f) => f().await,
+        None => Vec::new(),
+    }
 }
 
 /// Отображаемое имя по логину; если не найден — сам логин.
-pub fn name_of(username: &str) -> String {
+pub async fn name_of(username: &str) -> String {
     entries()
+        .await
         .into_iter()
         .find(|u| u.username == username)
         .map(|u| u.name)
@@ -36,6 +51,6 @@ pub fn name_of(username: &str) -> String {
 }
 
 /// Есть ли такая учётка в справочнике.
-pub fn contains(username: &str) -> bool {
-    entries().iter().any(|u| u.username == username)
+pub async fn contains(username: &str) -> bool {
+    entries().await.iter().any(|u| u.username == username)
 }

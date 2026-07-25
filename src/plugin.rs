@@ -29,6 +29,12 @@ pub struct PluginManifest {
     pub deps: &'static [&'static str],
     /// Включён ли по умолчанию (если не выключен явно).
     pub default_enabled: bool,
+    /// Порты, без которых плагин не работает: имена (`ObjectRepo`, `BlobStore`…).
+    /// Проверяются на СТАРТЕ против реестра служб — несобранная зависимость
+    /// валит запуск с внятным текстом, а не всплывает в проде.
+    pub requires: &'static [&'static str],
+    /// Порты и возможности, которые плагин предоставляет другим.
+    pub provides: &'static [&'static str],
 }
 
 /// Вклад плагина в навигацию (метаданные пункта меню для фронта).
@@ -58,6 +64,20 @@ pub trait Plugin: Send + Sync {
     /// Вклад в навигацию (по умолчанию — без пунктов).
     fn nav(&self) -> Vec<NavContribution> {
         Vec::new()
+    }
+
+    /// Миграции своих таблиц. По умолчанию — нет.
+    fn migrations(&self) -> &'static [crate::migrations::Migration] {
+        &[]
+    }
+
+    /// Своя часть OpenAPI: пути и схемы, которые вносит плагин.
+    ///
+    /// Раньше продукт перечислял хендлеры и DTO ВСЕХ плагинов у себя — новый
+    /// проект вынужден был это править. Теперь описание поверхности принадлежит
+    /// тому, кто её создаёт, а хост только склеивает (фаза 6, шаг 7).
+    fn openapi(&self) -> Option<utoipa::openapi::OpenApi> {
+        None
     }
 }
 
@@ -139,6 +159,48 @@ impl PluginRegistry {
         r
     }
 
+    /// Сверить зависимости включённых плагинов с реестром служб.
+    ///
+    /// Возвращает расхождения: плагин объявил `requires`, но такого порта никто
+    /// не предоставил. Хост обязан звать это ДО начала обслуживания.
+    pub fn check_requirements(&self, platform: &crate::platform::Platform) -> Vec<String> {
+        let mut problems = Vec::new();
+        for p in self.enabled() {
+            let m = p.manifest();
+            for port in m.requires {
+                if !platform.has(port) {
+                    problems.push(format!(
+                        "плагин «{}» требует порт «{}», его никто не предоставил",
+                        m.id, port
+                    ));
+                }
+            }
+        }
+        problems
+    }
+
+    /// Склеенная спека всех ЗАРЕГИСТРИРОВАННЫХ плагинов (не только включённых:
+    /// контракт описывает поверхность сборки, а не текущую конфигурацию).
+    pub fn openapi(&self) -> utoipa::openapi::OpenApi {
+        let mut doc = utoipa::openapi::OpenApiBuilder::new().build();
+        for p in &self.plugins {
+            if let Some(part) = p.openapi() {
+                doc.merge(part);
+            }
+        }
+        doc
+    }
+
+    /// Миграции включённых плагинов: (идентификатор плагина, его миграции).
+    /// Выключенный плагин свои таблицы не накатывает.
+    pub fn migrations(&self) -> Vec<(&'static str, &'static [crate::migrations::Migration])> {
+        self.enabled()
+            .into_iter()
+            .map(|p| (p.manifest().id, p.migrations()))
+            .filter(|(_, m)| !m.is_empty())
+            .collect()
+    }
+
     /// Вклад включённых плагинов в навигацию.
     pub fn nav(&self) -> Vec<NavContribution> {
         self.enabled().into_iter().flat_map(|p| p.nav()).collect()
@@ -182,6 +244,8 @@ mod tests {
             name: id,
             deps,
             default_enabled,
+            requires: &[],
+            provides: &[],
         }))
     }
 
