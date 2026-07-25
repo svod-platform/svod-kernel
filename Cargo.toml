@@ -35,3 +35,13 @@ reqwest = { version = "0.13", default-features = false, features = [
 	"rustls-no-provider",
 	"webpki-roots",
 ] }
+# Декодирование строки запроса при поиске сигнатур атак.
+urlencoding = "2"
+# Отправка почты (уведомления, проверка настроек) — платформенная возможность.
+lettre = { version = "0.11", default-features = false, features = [
+	"builder",
+	"smtp-transport",
+	"tokio1",
+	"tokio1-rustls-tls",
+] }
+anyhow = "1"

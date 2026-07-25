@@ -13,6 +13,7 @@ pub mod authz;
 pub mod blobs;
 pub mod directory;
 pub mod domain;
+pub mod email;
 pub mod error;
 pub mod events;
 pub mod linkcheck;
@@ -20,7 +21,9 @@ pub mod migrations;
 pub mod platform;
 pub mod plugin;
 pub mod search;
+pub mod security;
 pub mod session;
+pub mod settings_hook;
 pub mod suggestions;
 
 /// Состояние приложения для axum — реестр служб платформы.

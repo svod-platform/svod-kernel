@@ -18,6 +18,10 @@ use std::sync::OnceLock;
 pub struct DirectoryEntry {
     pub username: String,
     pub name: String,
+    /// Адрес почты, если известен: нужен рассылке уведомлений и проверке SMTP.
+    pub email: Option<String>,
+    /// Роль (идентификатор из модели проекта): по ней адресуются уведомления.
+    pub role: String,
 }
 
 type Entries = Pin<Box<dyn Future<Output = Vec<DirectoryEntry>> + Send>>;
@@ -53,4 +57,13 @@ pub async fn name_of(username: &str) -> String {
 /// Есть ли такая учётка в справочнике.
 pub async fn contains(username: &str) -> bool {
     entries().await.iter().any(|u| u.username == username)
+}
+
+/// Адрес почты по логину, если известен.
+pub async fn email_of(username: &str) -> Option<String> {
+    entries()
+        .await
+        .into_iter()
+        .find(|u| u.username == username)
+        .and_then(|u| u.email)
 }

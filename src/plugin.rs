@@ -66,6 +66,14 @@ pub trait Plugin: Send + Sync {
         Vec::new()
     }
 
+    /// Применить настройки платформы к себе.
+    ///
+    /// Хост не должен знать, какие поля настроек нужны плагину: раньше оболочка
+    /// собирала конфигурацию ЕЛК, MDM и шины сама — и добавление плагина с
+    /// настройками требовало правки общего кода. Теперь плагин достаёт своё сам.
+    /// Вызывается при старте и при каждом сохранении настроек в админке.
+    fn configure(&self, _settings: &crate::domain::settings::Settings) {}
+
     /// Миграции своих таблиц. По умолчанию — нет.
     fn migrations(&self) -> &'static [crate::migrations::Migration] {
         &[]
@@ -177,6 +185,13 @@ impl PluginRegistry {
             }
         }
         problems
+    }
+
+    /// Раздать настройки всем включённым плагинам.
+    pub fn configure_all(&self, settings: &crate::domain::settings::Settings) {
+        for p in self.enabled() {
+            p.configure(settings);
+        }
     }
 
     /// Склеенная спека всех ЗАРЕГИСТРИРОВАННЫХ плагинов (не только включённых:

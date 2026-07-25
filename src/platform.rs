@@ -78,6 +78,36 @@ impl Platform {
     }
 }
 
+// ── Флаги запуска, которые видны интерфейсу ──────────────────────────────────
+
+static DEMO_DATA: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+/// Отметить, что установка наполнена демонстрационными данными.
+/// Интерфейс показывает по этому признаку подсказки для демо-режима.
+pub fn set_demo_data(on: bool) {
+    let _ = DEMO_DATA.set(on);
+}
+
+/// Демонстрационная ли это установка.
+pub fn demo_data() -> bool {
+    *DEMO_DATA.get().unwrap_or(&false)
+}
+
+static CURRENT: std::sync::OnceLock<crate::AppState> = std::sync::OnceLock::new();
+
+/// Запомнить собранный реестр служб (один раз при старте).
+///
+/// Нужен кросс-каттингу, который живёт вне обработчиков и не получает состояние
+/// через axum — например, рассылке уведомлений по событию.
+pub fn set_current(p: crate::AppState) {
+    let _ = CURRENT.set(p);
+}
+
+/// Реестр служб платформы, если он уже собран.
+pub fn current() -> Option<crate::AppState> {
+    CURRENT.get().cloned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
