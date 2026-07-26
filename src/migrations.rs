@@ -19,11 +19,40 @@ use std::fmt;
 pub struct Migration {
     pub version: &'static str,
     pub sql: &'static str,
+    /// Таблица-признак: если она уже есть, миграция считается применённой и НЕ
+    /// выполняется.
+    ///
+    /// Нужно там, где плагин забирает себе таблицы, которые в существующих
+    /// установках уже созданы общими миграциями продукта. Боевую базу трогать
+    /// нельзя: она просто отмечает миграцию как пройденную. А в НОВОМ проекте,
+    /// где этих таблиц нет, плагин создаёт их сам — ради этого перенос и
+    /// делается.
+    pub baseline: Option<&'static str>,
 }
 
 impl fmt::Display for Migration {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.version)
+    }
+}
+
+impl Migration {
+    /// Миграция без отметки-признака (обычный случай: новая таблица плагина).
+    pub const fn new(version: &'static str, sql: &'static str) -> Self {
+        Migration {
+            version,
+            sql,
+            baseline: None,
+        }
+    }
+
+    /// Миграция, которая пропускается, если таблица уже существует.
+    pub const fn baseline(version: &'static str, table: &'static str, sql: &'static str) -> Self {
+        Migration {
+            version,
+            sql,
+            baseline: Some(table),
+        }
     }
 }
 
@@ -43,14 +72,8 @@ pub fn pending<'a>(all: &'a [Migration], applied: &[String]) -> Vec<&'a Migratio
 mod tests {
     use super::*;
 
-    const A: Migration = Migration {
-        version: "2026-01-01-000000_a",
-        sql: "select 1",
-    };
-    const B: Migration = Migration {
-        version: "2026-02-01-000000_b",
-        sql: "select 2",
-    };
+    const A: Migration = Migration::new("2026-01-01-000000_a", "select 1");
+    const B: Migration = Migration::new("2026-02-01-000000_b", "select 2");
 
     #[test]
     fn pending_skips_applied_and_sorts() {
