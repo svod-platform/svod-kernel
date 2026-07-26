@@ -1,6 +1,8 @@
 [package]
 name = "airegistry-kernel"
-version = "0.1.30"
+version = "0.1.0"
+# Версионируется независимо от продукта: совместимость с ядром и другими
+# плагинами объявлена в паспорте (`PluginManifest`) и проверяется на старте.
 edition = "2024"
 
 # Ядро платформы: доменные модели и порт хранилища (Repo), общие ошибки и шина
@@ -59,3 +61,5 @@ diesel = { version = "2.3", default-features = false, features = [
 ] }
 diesel-async = { version = "0.9", features = ["postgres", "deadpool"] }
 serde_plain = "1"
+# Проверка совместимости версий плагинов с ядром (паспорт плагина).
+semver = "1"

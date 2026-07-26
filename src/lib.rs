@@ -10,6 +10,9 @@ use std::sync::Arc;
 
 pub mod authorship;
 pub mod authz;
+/// Версия ядра: её проверяют паспорта плагинов (`PluginManifest::kernel`).
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 pub mod blobs;
 pub mod config;
 pub mod directory;

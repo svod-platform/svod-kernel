@@ -19,13 +19,30 @@ use crate::AppState;
 
 /// Паспорт плагина: идентификатор, зависимости и включён ли по умолчанию.
 #[derive(Clone, Debug)]
+pub struct PluginDep {
+    /// Идентификатор нужного плагина.
+    pub id: &'static str,
+    /// Диапазон его версий, с которыми этот плагин совместим.
+    pub version: &'static str,
+}
+
 pub struct PluginManifest {
     /// Стабильный идентификатор (латиницей, kebab/snake) — по нему тумблер и `/config`.
     pub id: &'static str,
     /// Человекочитаемое имя (для логов/админки).
     pub name: &'static str,
-    /// Идентификаторы плагинов, без которых этот не работает.
-    pub deps: &'static [&'static str],
+    /// Своя версия плагина (`env!("CARGO_PKG_VERSION")`).
+    ///
+    /// Плагины версионируются НЕЗАВИСИМО: у каждого свой цикл, и продукт
+    /// собирается из совместимых версий. Это же поле проверяется у зависимостей.
+    pub version: &'static str,
+    /// Требование к версии ядра — semver-диапазон (`">=0.1, <0.2"`).
+    ///
+    /// Ядро — контракт плагина: его несовместимое изменение должно ловиться на
+    /// СТАРТЕ с внятным текстом, а не превращаться в странное поведение.
+    pub kernel: &'static str,
+    /// Плагины, без которых этот не работает, с диапазоном версий каждого.
+    pub deps: &'static [PluginDep],
     /// Включён ли по умолчанию (если не выключен явно).
     pub default_enabled: bool,
     /// Порты, без которых плагин не работает: имена (`ObjectRepo`, `BlobStore`…).
@@ -159,7 +176,7 @@ impl PluginRegistry {
                 if off.contains(m.id) {
                     continue;
                 }
-                if m.deps.iter().any(|d| off.contains(*d)) {
+                if m.deps.iter().any(|d| off.contains(d.id)) {
                     off.insert(m.id.to_string());
                     changed = true;
                 }
@@ -203,7 +220,17 @@ impl PluginRegistry {
     /// не предоставил. Хост обязан звать это ДО начала обслуживания.
     pub fn check_requirements(&self, platform: &crate::platform::Platform) -> Vec<String> {
         let mut problems = Vec::new();
-        for p in self.enabled() {
+        let enabled = self.enabled();
+        // Версии включённых плагинов — по ним проверяются межплагинные диапазоны.
+        let versions: Vec<(&str, &str)> = enabled
+            .iter()
+            .map(|p| {
+                let m = p.manifest();
+                (m.id, m.version)
+            })
+            .collect();
+
+        for p in &enabled {
             let m = p.manifest();
             for port in m.requires {
                 if !platform.has(port) {
@@ -211,6 +238,36 @@ impl PluginRegistry {
                         "плагин «{}» требует порт «{}», его никто не предоставил",
                         m.id, port
                     ));
+                }
+            }
+            // Совместимость с ядром: плагины версионируются независимо, поэтому
+            // «собралось» ещё не значит «подходит» — при выносе плагинов в свои
+            // репозитории это единственная проверка, которая ловит рассинхрон.
+            match version_matches(crate::VERSION, m.kernel) {
+                Ok(true) => {}
+                Ok(false) => problems.push(format!(
+                    "плагин «{}» {} требует ядро {}, а собрано {}",
+                    m.id,
+                    m.version,
+                    m.kernel,
+                    crate::VERSION
+                )),
+                Err(e) => problems.push(format!("плагин «{}»: {e}", m.id)),
+            }
+            for dep in m.deps {
+                match versions.iter().find(|(id, _)| *id == dep.id) {
+                    None => problems.push(format!(
+                        "плагин «{}» требует плагин «{}», а тот выключен",
+                        m.id, dep.id
+                    )),
+                    Some((_, have)) => match version_matches(have, dep.version) {
+                        Ok(true) => {}
+                        Ok(false) => problems.push(format!(
+                            "плагин «{}» требует «{}» {}, а включена {}",
+                            m.id, dep.id, dep.version, have
+                        )),
+                        Err(e) => problems.push(format!("плагин «{}»: {e}", m.id)),
+                    },
                 }
             }
         }
@@ -276,6 +333,17 @@ impl PluginRegistry {
     }
 }
 
+/// Удовлетворяет ли версия диапазону (`">=0.1, <0.2"`).
+fn version_matches(version: &str, req: &str) -> Result<bool, String> {
+    let v: semver::Version = version
+        .parse()
+        .map_err(|e| format!("неразбираемая версия «{version}»: {e}"))?;
+    let r: semver::VersionReq = req
+        .parse()
+        .map_err(|e| format!("неразбираемое требование «{req}»: {e}"))?;
+    Ok(r.matches(&v))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -283,7 +351,7 @@ mod tests {
     struct Dummy(PluginManifest);
     impl Plugin for Dummy {
         fn manifest(&self) -> PluginManifest {
-            self.0.clone()
+            PluginManifest { ..self.0 }
         }
         fn routes(&self) -> Router<AppState> {
             Router::new()
@@ -291,17 +359,69 @@ mod tests {
     }
     fn plug(
         id: &'static str,
-        deps: &'static [&'static str],
+        deps: &'static [PluginDep],
         default_enabled: bool,
     ) -> Box<dyn Plugin> {
         Box::new(Dummy(PluginManifest {
             id,
             name: id,
+            version: "0.1.0",
+            kernel: ">=0.1, <0.2",
             deps,
             default_enabled,
             requires: &[],
             provides: &[],
         }))
+    }
+
+    /// Несовместимость с ядром и с версией другого плагина ловится на старте.
+    /// Это единственная проверка, которая останется рабочей, когда плагины
+    /// разъедутся по своим репозиториям и версиям.
+    #[test]
+    fn incompatible_versions_are_reported() {
+        let platform = crate::platform::Platform::new();
+
+        let mut reg = PluginRegistry::new(std::iter::empty());
+        reg.register(Box::new(Dummy(PluginManifest {
+            id: "future",
+            name: "future",
+            version: "0.1.0",
+            kernel: ">=99.0, <100.0",
+            deps: &[],
+            default_enabled: true,
+            requires: &[],
+            provides: &[],
+        })));
+        let problems = reg.check_requirements(&platform);
+        assert_eq!(
+            problems.len(),
+            1,
+            "несовместимость с ядром — одна претензия"
+        );
+        assert!(problems[0].contains("требует ядро"), "{}", problems[0]);
+
+        let mut reg = PluginRegistry::new(std::iter::empty());
+        reg.register(plug("b", &[], true));
+        reg.register(Box::new(Dummy(PluginManifest {
+            id: "c",
+            name: "c",
+            version: "0.1.0",
+            kernel: ">=0.1, <0.2",
+            deps: &[PluginDep {
+                id: "b",
+                version: ">=5.0, <6.0",
+            }],
+            default_enabled: true,
+            requires: &[],
+            provides: &[],
+        })));
+        let problems = reg.check_requirements(&platform);
+        assert_eq!(
+            problems.len(),
+            1,
+            "несовместимость с плагином — одна претензия"
+        );
+        assert!(problems[0].contains("а включена 0.1.0"), "{}", problems[0]);
     }
 
     #[test]
@@ -326,7 +446,14 @@ mod tests {
         let mut reg = PluginRegistry::new(["b".to_string()]);
         reg.register(plug("a", &[], true));
         reg.register(plug("b", &[], true));
-        reg.register(plug("c", &["b"], true));
+        reg.register(plug(
+            "c",
+            &[PluginDep {
+                id: "b",
+                version: ">=0.1, <0.2",
+            }],
+            true,
+        ));
         assert_eq!(reg.enabled_ids(), vec!["a".to_string()]);
     }
 }
