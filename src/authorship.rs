@@ -7,26 +7,26 @@
 //!
 //! Раньше плагин учёток дёргал порт каталога напрямую: сцепку прятал общий
 //! агрегат хранилища.
-use std::future::Future;
-use std::pin::Pin;
-use std::sync::OnceLock;
-
-type Count = Pin<Box<dyn Future<Output = usize> + Send>>;
 
 /// Перенос авторства: (старый логин, новый логин) → сколько записей затронуто.
-pub type Reassigner = Box<dyn Fn(String, String) -> Count + Send + Sync>;
+/// Имя порта: перенос авторства между личностями.
+pub const AUTHORSHIP: &str = "Authorship";
 
-static REASSIGNER: OnceLock<Reassigner> = OnceLock::new();
-
-/// Зарегистрировать перенос авторства (один раз при старте).
-pub fn set_reassigner(f: Reassigner) {
-    let _ = REASSIGNER.set(f);
+/// Перенос авторства: миграция локальной учётки в ЕЛК меняет `sub` человека,
+/// и его прежние объекты должны переехать за ним.
+///
+/// Контракт ядра, источник — владелец данных (каталог).
+#[async_trait::async_trait]
+pub trait Authorship: Send + Sync {
+    /// Перенести авторство с одной личности на другую. Возвращает число
+    /// затронутых записей.
+    async fn reassign(&self, from: String, to: String) -> u64;
 }
 
-/// Перенести авторство. Без зарегистрированной реализации — ноль записей.
-pub async fn reassign(from: &str, to: &str) -> usize {
-    match REASSIGNER.get() {
-        Some(f) => f(from.to_string(), to.to_string()).await,
+/// Перенос в приложении (0, если переносить некому).
+pub async fn reassign(p: &crate::AppState, from: String, to: String) -> u64 {
+    match p.get::<dyn Authorship>() {
+        Some(a) => a.reassign(from, to).await,
         None => 0,
     }
 }

@@ -14,7 +14,7 @@ use axum_extra::extract::cookie::CookieJar;
 use tower_http::cors::CorsLayer;
 
 use crate::authz::caps::ADMIN;
-use crate::session::{COOKIE, decode_token};
+use crate::session::{COOKIE, Session};
 
 pub async fn healthz() -> &'static str {
     "ok"
@@ -29,11 +29,10 @@ pub async fn require_admin(
     next: Next,
 ) -> Response {
     let jar = CookieJar::from_headers(req.headers());
-    let user = jar
-        .get(COOKIE)
-        .map(|c| c.value().to_string())
-        .as_deref()
-        .and_then(|t| decode_token(t, state.get::<crate::authz::RoleModel>()));
+    let user = state.get::<Session>().and_then(|session| {
+        jar.get(COOKIE)
+            .and_then(|c| session.decode(c.value(), state.get::<crate::authz::RoleModel>()))
+    });
     match user {
         Some(u) if u.can(ADMIN) => next.run(req).await,
         Some(_) => (

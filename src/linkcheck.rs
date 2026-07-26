@@ -38,42 +38,56 @@ pub struct LinkCheck {
     pub http_code: Option<u16>,
 }
 
-/// Хосты, которым разрешён доступ в обход блокировки приватных адресов
-/// (внутренние сервисы ВШЭ + локальный sink для демо/тестов). Из env при старте.
-static ALLOW_HOSTS: OnceLock<HashSet<String>> = OnceLock::new();
-static ENABLED: OnceLock<bool> = OnceLock::new();
+/// Имя службы проверки ссылок.
+pub const LINK_CHECK: &str = "LinkCheck";
 
-/// Включена ли фича проверки доступности ссылок (env `DISABLE_LINK_CHECK`).
-pub fn enabled() -> bool {
-    ENABLED.get().copied().unwrap_or(true)
+/// Проверка доступности ссылок-артефактов ПРИЛОЖЕНИЯ.
+///
+/// Раньше выключатель и список разрешённых хостов лежали в глобальных
+/// `OnceLock`: два приложения в процессе делили настройку, и обход SSRF-блока,
+/// разрешённый одному, действовал и у другого.
+pub struct LinkChecker {
+    enabled: bool,
+    /// Хосты, которым разрешён доступ в обход блокировки приватных адресов
+    /// (внутренние сервисы ВШЭ + локальный sink для демо и тестов).
+    allow_hosts: HashSet<String>,
 }
 
-pub fn set_enabled(on: bool) {
-    let _ = ENABLED.set(on);
+impl LinkChecker {
+    pub fn new(enabled: bool, allow_hosts_csv: Option<&str>) -> Self {
+        LinkChecker {
+            enabled,
+            allow_hosts: allow_hosts_csv
+                .unwrap_or("")
+                .split(',')
+                .map(|s| s.trim().to_ascii_lowercase())
+                .filter(|s| !s.is_empty())
+                .collect(),
+        }
+    }
+
+    /// Прочитать свои переменные окружения: allowlist хостов
+    /// (`LINKCHECK_ALLOW_HOSTS`) и выключатель (`DISABLE_LINK_CHECK`).
+    pub fn from_env() -> Self {
+        Self::new(
+            !crate::config::flag("DISABLE_LINK_CHECK"),
+            crate::config::str_var("LINKCHECK_ALLOW_HOSTS").as_deref(),
+        )
+    }
+
+    /// Включена ли фича.
+    pub fn enabled(&self) -> bool {
+        self.enabled
+    }
+
+    fn host_allowlisted(&self, host: &str) -> bool {
+        self.allow_hosts.contains(&host.to_ascii_lowercase())
+    }
 }
 
-/// Прочитать свои переменные окружения: allowlist хостов в обход блока
-/// приватных адресов (`LINKCHECK_ALLOW_HOSTS`) и выключатель (`DISABLE_LINK_CHECK`).
-pub fn init_from_env() {
-    init_allow_hosts(crate::config::str_var("LINKCHECK_ALLOW_HOSTS").as_deref());
-    set_enabled(!crate::config::flag("DISABLE_LINK_CHECK"));
-}
-
-pub fn init_allow_hosts(csv: Option<&str>) {
-    let set: HashSet<String> = csv
-        .unwrap_or("")
-        .split(',')
-        .map(|s| s.trim().to_ascii_lowercase())
-        .filter(|s| !s.is_empty())
-        .collect();
-    let _ = ALLOW_HOSTS.set(set);
-}
-
-fn host_allowlisted(host: &str) -> bool {
-    ALLOW_HOSTS
-        .get()
-        .map(|s| s.contains(&host.to_ascii_lowercase()))
-        .unwrap_or(false)
+/// Включена ли проверка ссылок в приложении.
+pub fn enabled(p: &crate::AppState) -> bool {
+    p.get::<LinkChecker>().is_some_and(|c| c.enabled())
 }
 
 /// Приватный/служебный адрес — на такой ходить нельзя (SSRF).
@@ -97,6 +111,8 @@ fn is_blocked_ip(ip: IpAddr) -> bool {
     }
 }
 
+/// HTTP-клиент проверки ссылок — ОДИН на процесс осознанно: это пул соединений
+/// без состояния приложения, и делить его между приложениями правильно.
 fn client() -> &'static reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
     CLIENT.get_or_init(|| {
@@ -109,76 +125,78 @@ fn client() -> &'static reqwest::Client {
     })
 }
 
-/// Проверить один URL с учётом SSRF-защиты.
-pub async fn check_url(url: &str) -> LinkCheck {
-    let blocked = LinkCheck {
-        status: LinkHealth::Blocked,
-        http_code: None,
-    };
-    let Ok(parsed) = reqwest::Url::parse(url) else {
-        return blocked;
-    };
-    if !matches!(parsed.scheme(), "http" | "https") {
-        return blocked;
-    }
-    let Some(host) = parsed.host_str().map(|h| h.to_string()) else {
-        return blocked;
-    };
-    // Резолвим и проверяем адреса (кроме явно разрешённых хостов).
-    if !host_allowlisted(&host) {
-        let port = parsed.port_or_known_default().unwrap_or(80);
-        match tokio::net::lookup_host((host.as_str(), port)).await {
-            Ok(addrs) => {
-                let mut any = false;
-                for sa in addrs {
-                    any = true;
-                    if is_blocked_ip(sa.ip()) {
-                        return blocked;
+impl LinkChecker {
+    /// Проверить один URL с учётом SSRF-защиты.
+    pub async fn check_url(&self, url: &str) -> LinkCheck {
+        let blocked = LinkCheck {
+            status: LinkHealth::Blocked,
+            http_code: None,
+        };
+        let Ok(parsed) = reqwest::Url::parse(url) else {
+            return blocked;
+        };
+        if !matches!(parsed.scheme(), "http" | "https") {
+            return blocked;
+        }
+        let Some(host) = parsed.host_str().map(|h| h.to_string()) else {
+            return blocked;
+        };
+        // Резолвим и проверяем адреса (кроме явно разрешённых хостов).
+        if !self.host_allowlisted(&host) {
+            let port = parsed.port_or_known_default().unwrap_or(80);
+            match tokio::net::lookup_host((host.as_str(), port)).await {
+                Ok(addrs) => {
+                    let mut any = false;
+                    for sa in addrs {
+                        any = true;
+                        if is_blocked_ip(sa.ip()) {
+                            return blocked;
+                        }
+                    }
+                    if !any {
+                        return LinkCheck {
+                            status: LinkHealth::Unreachable,
+                            http_code: None,
+                        };
                     }
                 }
-                if !any {
+                Err(_) => {
                     return LinkCheck {
                         status: LinkHealth::Unreachable,
                         http_code: None,
                     };
                 }
             }
-            Err(_) => {
-                return LinkCheck {
-                    status: LinkHealth::Unreachable,
-                    http_code: None,
-                };
-            }
         }
-    }
 
-    // HEAD, при отказе метода — GET.
-    let resp = match client().head(parsed.clone()).send().await {
-        Ok(r) if r.status().as_u16() == 405 || r.status().as_u16() == 501 => {
-            client().get(parsed).send().await
-        }
-        other => other,
-    };
-    match resp {
-        Ok(r) => {
-            let code = r.status().as_u16();
-            let status = if r.status().is_success() || r.status().is_redirection() {
-                LinkHealth::Ok
-            } else {
-                LinkHealth::Broken
-            };
-            LinkCheck {
-                status,
-                http_code: Some(code),
+        // HEAD, при отказе метода — GET.
+        let resp = match client().head(parsed.clone()).send().await {
+            Ok(r) if r.status().as_u16() == 405 || r.status().as_u16() == 501 => {
+                client().get(parsed).send().await
             }
+            other => other,
+        };
+        match resp {
+            Ok(r) => {
+                let code = r.status().as_u16();
+                let status = if r.status().is_success() || r.status().is_redirection() {
+                    LinkHealth::Ok
+                } else {
+                    LinkHealth::Broken
+                };
+                LinkCheck {
+                    status,
+                    http_code: Some(code),
+                }
+            }
+            Err(e) if e.is_timeout() => LinkCheck {
+                status: LinkHealth::Timeout,
+                http_code: None,
+            },
+            Err(_) => LinkCheck {
+                status: LinkHealth::Unreachable,
+                http_code: None,
+            },
         }
-        Err(e) if e.is_timeout() => LinkCheck {
-            status: LinkHealth::Timeout,
-            http_code: None,
-        },
-        Err(_) => LinkCheck {
-            status: LinkHealth::Unreachable,
-            http_code: None,
-        },
     }
 }

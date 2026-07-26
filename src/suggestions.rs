@@ -7,26 +7,25 @@
 //!
 //! Раньше справочники ходили в порт объектов напрямую: сцепку прятал общий
 //! агрегат хранилища.
-use std::future::Future;
-use std::pin::Pin;
-use std::sync::OnceLock;
-
-type Values = Pin<Box<dyn Future<Output = Vec<String>> + Send>>;
 
 /// Источник подсказок: вид значений (`department`/`owner`) → встречающиеся значения.
-pub type Provider = Box<dyn Fn(&str) -> Values + Send + Sync>;
+/// Имя порта: подсказки значений для справочников.
+pub const SUGGESTIONS: &str = "Suggestions";
 
-static PROVIDER: OnceLock<Provider> = OnceLock::new();
-
-/// Зарегистрировать источник подсказок (один раз при старте).
-pub fn set_provider(f: Provider) {
-    let _ = PROVIDER.set(f);
+/// Значения «из жизни» для вида справочника: что уже встречается в данных.
+///
+/// Контракт ядра, источник — владелец данных (у нас каталог карточек). Раньше
+/// провайдер лежал в глобальном `OnceLock` — со всеми последствиями для двух
+/// приложений в одном процессе.
+#[async_trait::async_trait]
+pub trait Suggestions: Send + Sync {
+    async fn values(&self, kind: &str) -> Vec<String>;
 }
 
-/// Значения указанного вида, встречающиеся в данных (пусто без источника).
-pub async fn used_values(kind: &str) -> Vec<String> {
-    match PROVIDER.get() {
-        Some(f) => f(kind).await,
+/// Подсказки приложения (пусто, если источник не зарегистрирован).
+pub async fn values(p: &crate::AppState, kind: &str) -> Vec<String> {
+    match p.get::<dyn Suggestions>() {
+        Some(s) => s.values(kind).await,
         None => Vec::new(),
     }
 }

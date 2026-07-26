@@ -92,18 +92,27 @@ fn user_agent(headers: &HeaderMap) -> String {
         .collect()
 }
 
-/// Личность из cookie-сессии (логин:роль) или гость.
-fn current_user(headers: &HeaderMap) -> String {
+/// Личность из cookie-сессии (логин:роль) или гость — для security-лога.
+///
+/// Модель ролей здесь не нужна: в журнал идут логин и ключ роли.
+fn current_user(state: &crate::AppState, headers: &HeaderMap) -> String {
     let jar = CookieJar::from_headers(headers);
-    jar.get(crate::session::COOKIE)
-        // Для лога хватает логина и роли из токена; модель ролей здесь не нужна.
-        .and_then(|c| crate::session::decode_token(c.value(), None))
+    state
+        .get::<crate::session::Session>()
+        .and_then(|session| {
+            jar.get(crate::session::COOKIE)
+                .and_then(|c| session.decode(c.value(), None))
+        })
         .map(|u| format!("{}:{:?}", u.sub, u.role))
         .unwrap_or_else(|| "guest".into())
 }
 
 /// Middleware: детект инъекций. При срабатывании — security-лог + 400.
-pub async fn inject_guard(req: Request<Body>, next: Next) -> Response {
+pub async fn inject_guard(
+    axum::extract::State(state): axum::extract::State<crate::AppState>,
+    req: Request<Body>,
+    next: Next,
+) -> Response {
     let method = req.method().clone();
     let uri = req.uri().clone();
     let headers = req.headers().clone();
@@ -146,7 +155,7 @@ pub async fn inject_guard(req: Request<Body>, next: Next) -> Response {
         tracing::warn!(
             target: "security",
             category,
-            user = %current_user(&headers),
+            user = %current_user(&state, &headers),
             ip = %client_ip(&headers, conn),
             ua = %user_agent(&headers),
             method = %method,
@@ -160,7 +169,11 @@ pub async fn inject_guard(req: Request<Body>, next: Next) -> Response {
 }
 
 /// Middleware: access-log на каждый запрос (полноценное логирование платформы).
-pub async fn access_log(req: Request<Body>, next: Next) -> Response {
+pub async fn access_log(
+    axum::extract::State(state): axum::extract::State<crate::AppState>,
+    req: Request<Body>,
+    next: Next,
+) -> Response {
     let start = Instant::now();
     let method = req.method().clone();
     let path = req.uri().path().to_string();
@@ -181,7 +194,7 @@ pub async fn access_log(req: Request<Body>, next: Next) -> Response {
         status = resp.status().as_u16(),
         ms = start.elapsed().as_millis() as u64,
         ip = %client_ip(&headers, conn),
-        user = %current_user(&headers),
+        user = %current_user(&state, &headers),
         ua = %user_agent(&headers),
         "request"
     );

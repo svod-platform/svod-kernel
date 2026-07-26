@@ -28,7 +28,6 @@ pub mod plugin;
 pub mod search;
 pub mod security;
 pub mod session;
-pub mod settings_hook;
 pub mod storage;
 pub mod suggestions;
 
