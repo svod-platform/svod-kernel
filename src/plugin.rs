@@ -49,8 +49,17 @@ pub struct PluginManifest {
     /// Проверяются на СТАРТЕ против реестра служб — несобранная зависимость
     /// валит запуск с внятным текстом, а не всплывает в проде.
     pub requires: &'static [&'static str],
-    /// Порты и возможности, которые плагин предоставляет другим.
+    /// ПОРТЫ, которые плагин кладёт в реестр служб. Сверяются с реальностью на
+    /// старте: манифест не должен обещать того, чего нет.
     pub provides: &'static [&'static str],
+    /// Возможности, которые плагин даёт установке: разделы API, экраны, домены
+    /// (`config`, `settings`, `study`). Не порты — их никто не «требует» через
+    /// реестр служб, поэтому и не сверяются; поле описательное, для логов и
+    /// разговора о составе продукта.
+    ///
+    /// Разделены потому, что раньше это лежало в одном списке, и проверка
+    /// «объявил порт — зарегистрируй» ловила ложные срабатывания на ярлыках.
+    pub features: &'static [&'static str],
 }
 
 /// Вклад плагина в навигацию (метаданные пункта меню для фронта).
@@ -72,6 +81,21 @@ pub struct NavContribution {
 }
 
 /// Контракт плагина платформы.
+/// Жизненный цикл плагина: фазы идут в этом порядке, и на каждой доступно своё.
+///
+/// Порядок раньше нигде не был записан, а ошибка в нём молчаливая: плагин,
+/// прочитавший чужой порт слишком рано, получал не ошибку, а панику при старте
+/// либо — хуже — значение по умолчанию.
+///
+/// | Фаза | Что можно | Чего ещё нет |
+/// |---|---|---|
+/// | [`Plugin::provide_ports`] | зарегистрировать СВОИ порты, прочитать то, что положил продукт (схему, модель ролей, факты установки), наполнить пустое хранилище | портов ДРУГИХ плагинов: они регистрируются в этой же фазе, порядок не гарантирован |
+/// | [`Plugin::wire`] | всё из реестра: реестр собран и проверен | эффективных настроек — они читаются из базы после |
+/// | [`Plugin::configure`] | настройки (и повторно при каждом сохранении в админке) | — |
+///
+/// Между `provide_ports` и `wire` хост проверяет манифесты: объявленные
+/// `requires` должны быть предоставлены, а объявленные `provides` — реально
+/// зарегистрированы.
 #[async_trait::async_trait]
 pub trait Plugin: Send + Sync {
     /// Паспорт плагина.
@@ -240,6 +264,17 @@ impl PluginRegistry {
                     ));
                 }
             }
+            // Манифест не должен врать: обещанное в `provides` обязано быть
+            // зарегистрировано. Раньше это поле никто не сверял с реальностью —
+            // плагин мог объявить порт и не положить его.
+            for port in m.provides {
+                if !platform.has(port) {
+                    problems.push(format!(
+                        "плагин «{}» объявил порт «{}» в `provides`, но не зарегистрировал его",
+                        m.id, port
+                    ));
+                }
+            }
             // Совместимость с ядром: плагины версионируются независимо, поэтому
             // «собралось» ещё не значит «подходит» — при выносе плагинов в свои
             // репозитории это единственная проверка, которая ловит рассинхрон.
@@ -371,12 +406,105 @@ mod tests {
             default_enabled,
             requires: &[],
             provides: &[],
+            features: &[],
         }))
     }
 
     /// Несовместимость с ядром и с версией другого плагина ловится на старте.
     /// Это единственная проверка, которая останется рабочей, когда плагины
     /// разъедутся по своим репозиториям и версиям.
+    /// Порядок фаз зафиксирован тестом: он неявный, а ошибка в нём молчаливая —
+    /// плагин, обратившийся к чужому порту слишком рано, получил бы не ошибку, а
+    /// панику при старте или значение по умолчанию.
+    #[tokio::test]
+    async fn lifecycle_phases_run_in_order() {
+        use std::sync::{Arc, Mutex};
+
+        struct Spy(Arc<Mutex<Vec<&'static str>>>);
+
+        #[async_trait::async_trait]
+        impl Plugin for Spy {
+            fn manifest(&self) -> PluginManifest {
+                PluginManifest {
+                    id: "spy",
+                    name: "spy",
+                    version: "0.1.0",
+                    kernel: ">=0.1, <0.2",
+                    deps: &[],
+                    default_enabled: true,
+                    requires: &[],
+                    provides: &[],
+                    features: &[],
+                }
+            }
+            fn routes(&self) -> Router<AppState> {
+                Router::new()
+            }
+            async fn provide_ports(
+                &self,
+                _s: &crate::storage::Storage,
+                _p: &mut crate::platform::Platform,
+            ) -> anyhow::Result<()> {
+                self.0.lock().unwrap().push("provide_ports");
+                Ok(())
+            }
+            fn wire(&self, _p: &AppState) {
+                self.0.lock().unwrap().push("wire");
+            }
+            fn configure(&self, _p: &AppState, _s: &crate::domain::settings::Settings) {
+                self.0.lock().unwrap().push("configure");
+            }
+        }
+
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let mut reg = PluginRegistry::new(std::iter::empty());
+        reg.register(Box::new(Spy(log.clone())));
+
+        let mut platform = crate::platform::Platform::new();
+        let storage = crate::storage::Storage::Memory { seed_demo: false };
+        reg.provide_ports_all(&storage, &mut platform)
+            .await
+            .unwrap();
+        assert!(
+            reg.check_requirements(&platform).is_empty(),
+            "манифест проверяется между регистрацией портов и подключением швов"
+        );
+        let state: AppState = Arc::new(platform);
+        reg.wire_all(&state);
+        reg.configure_all(&state, &crate::domain::settings::Settings::default());
+
+        assert_eq!(
+            *log.lock().unwrap(),
+            ["provide_ports", "wire", "configure"],
+            "фазы идут в объявленном порядке"
+        );
+    }
+
+    /// Манифест не должен обещать того, чего нет: `provides` сверяется с реестром.
+    #[test]
+    fn manifest_must_not_promise_unregistered_port() {
+        let platform = crate::platform::Platform::new();
+        let mut reg = PluginRegistry::new(std::iter::empty());
+        reg.register(Box::new(Dummy(PluginManifest {
+            id: "liar",
+            name: "liar",
+            version: "0.1.0",
+            kernel: ">=0.1, <0.2",
+            deps: &[],
+            default_enabled: true,
+            requires: &[],
+            provides: &["Greeter"],
+            features: &[],
+        })));
+        let problems = reg.check_requirements(&platform);
+        assert_eq!(problems.len(), 1);
+        assert!(
+            problems[0].contains("не зарегистрировал"),
+            "{}",
+            problems[0]
+        );
+    }
+
     #[test]
     fn incompatible_versions_are_reported() {
         let platform = crate::platform::Platform::new();
@@ -391,6 +519,7 @@ mod tests {
             default_enabled: true,
             requires: &[],
             provides: &[],
+            features: &[],
         })));
         let problems = reg.check_requirements(&platform);
         assert_eq!(
@@ -414,6 +543,7 @@ mod tests {
             default_enabled: true,
             requires: &[],
             provides: &[],
+            features: &[],
         })));
         let problems = reg.check_requirements(&platform);
         assert_eq!(
