@@ -25,6 +25,12 @@ pub fn init_secret(secret: String) {
     let _ = SECRET.set(secret);
 }
 
+/// Совпадает ли секрет с переданным значением (проверка «секрет не дефолтный»
+/// для экрана первичной настройки — само значение наружу не отдаём).
+pub fn is_dev_secret(dev: &str) -> bool {
+    SECRET.get().map(|s| s == dev).unwrap_or(true)
+}
+
 fn secret() -> &'static str {
     SECRET
         .get()

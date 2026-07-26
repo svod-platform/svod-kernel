@@ -11,6 +11,7 @@ use std::sync::Arc;
 pub mod authorship;
 pub mod authz;
 pub mod blobs;
+pub mod config;
 pub mod directory;
 pub mod domain;
 pub mod email;

@@ -52,6 +52,13 @@ pub fn set_enabled(on: bool) {
     let _ = ENABLED.set(on);
 }
 
+/// Прочитать свои переменные окружения: allowlist хостов в обход блока
+/// приватных адресов (`LINKCHECK_ALLOW_HOSTS`) и выключатель (`DISABLE_LINK_CHECK`).
+pub fn init_from_env() {
+    init_allow_hosts(crate::config::str_var("LINKCHECK_ALLOW_HOSTS").as_deref());
+    set_enabled(!crate::config::flag("DISABLE_LINK_CHECK"));
+}
+
 pub fn init_allow_hosts(csv: Option<&str>) {
     let set: HashSet<String> = csv
         .unwrap_or("")

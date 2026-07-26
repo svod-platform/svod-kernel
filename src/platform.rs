@@ -78,19 +78,45 @@ impl Platform {
     }
 }
 
-// ── Флаги запуска, которые видны интерфейсу ──────────────────────────────────
-
-static DEMO_DATA: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-
-/// Отметить, что установка наполнена демонстрационными данными.
-/// Интерфейс показывает по этому признаку подсказки для демо-режима.
-pub fn set_demo_data(on: bool) {
-    let _ = DEMO_DATA.set(on);
-}
+// ── Факты запуска, которые спрашивают плагины и интерфейс ────────────────────
 
 /// Демонстрационная ли это установка.
 pub fn demo_data() -> bool {
-    *DEMO_DATA.get().unwrap_or(&false)
+    install().demo_data
+}
+
+/// Факты об установке: то, что верно для всего запуска и что может спросить
+/// ЛЮБОЙ плагин.
+///
+/// Раньше это жило в конфигурации хоста, и плагину приходилось получать нужные
+/// поля параметрами — то есть оболочка знала, кому что важно (экран первичной
+/// настройки требовал от неё десять аргументов). Теперь плагин спрашивает сам.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Install {
+    /// Прод-режим (`PROD_MODE=true`): строгие инварианты, без демо-заглушек.
+    pub prod_mode: bool,
+    /// Демонстрационная установка — наполнять ли стартовыми данными.
+    pub demo_data: bool,
+    /// Данные лежат в общей базе (а не в памяти процесса).
+    pub database: bool,
+    /// CORS ограничен явным списком origin'ов.
+    pub cors_locked: bool,
+}
+
+static INSTALL: std::sync::OnceLock<Install> = std::sync::OnceLock::new();
+
+/// Записать факты установки (один раз при старте).
+pub fn set_install(i: Install) {
+    let _ = INSTALL.set(i);
+}
+
+pub fn install() -> Install {
+    INSTALL.get().copied().unwrap_or_default()
+}
+
+/// Прод-режим установки.
+pub fn prod_mode() -> bool {
+    install().prod_mode
 }
 
 static CURRENT: std::sync::OnceLock<crate::AppState> = std::sync::OnceLock::new();
