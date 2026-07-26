@@ -25,6 +25,7 @@ pub mod linkcheck;
 pub mod migrations;
 pub mod platform;
 pub mod plugin;
+pub mod product;
 pub mod search;
 pub mod security;
 pub mod session;
