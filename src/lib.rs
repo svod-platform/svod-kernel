@@ -15,6 +15,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub mod blobs;
 pub mod config;
+pub mod dictionaries;
 pub mod directory;
 pub mod domain;
 pub mod error;
@@ -27,6 +28,7 @@ pub mod plugin;
 pub mod product;
 pub mod search;
 pub mod session;
+pub mod settings_snapshot;
 pub mod storage;
 pub mod suggestions;
 
