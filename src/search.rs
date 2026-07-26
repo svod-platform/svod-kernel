@@ -14,9 +14,6 @@ use async_trait::async_trait;
 
 use crate::error::ApiResult;
 
-/// Имя порта для манифестов плагинов и реестра служб.
-pub const SEARCH_INDEX: &str = "SearchIndex";
-
 /// Документ для индексации.
 #[derive(Clone, Debug)]
 pub struct SearchDoc {
@@ -67,3 +64,5 @@ pub trait SearchIndex: Send + Sync {
         attrs: &BTreeMap<String, String>,
     ) -> ApiResult<usize>;
 }
+
+crate::port!(dyn SearchIndex, "SearchIndex");

@@ -15,9 +15,6 @@ use async_trait::async_trait;
 
 use crate::error::ApiResult;
 
-/// Имя порта для манифестов плагинов и реестра служб.
-pub const BLOB_STORE: &str = "BlobStore";
-
 /// Сведения об объекте хранилища.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BlobMeta {
@@ -65,3 +62,5 @@ pub trait BlobStore: Send + Sync {
         Ok(None)
     }
 }
+
+crate::port!(dyn BlobStore, "BlobStore");

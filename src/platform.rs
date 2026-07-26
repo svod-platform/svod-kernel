@@ -24,23 +24,37 @@ pub struct Platform {
     provided: Vec<&'static str>,
 }
 
+/// Порт платформы: тип службы и её имя — ОДНО объявление.
+///
+/// Раньше порт учитывался дважды: реализация клалась по типу
+/// (`provide::<dyn UserRepo>`), а имя передавалось отдельной строкой и
+/// повторялось в манифесте. Разъехаться они могли молча — и уже начали: среди
+/// констант в манифесте входа завёлся строковый литерал. Теперь имя выводится
+/// из типа, и «объявил одно, зарегистрировал другое» не компилируется.
+pub trait Port: Send + Sync + 'static {
+    /// Имя порта: попадает и в реестр, и в манифесты плагинов.
+    const NAME: &'static str;
+}
+
+/// Объявить тип портом платформы: `port!(dyn UserRepo, "UserRepo");`
+#[macro_export]
+macro_rules! port {
+    ($t:ty, $name:literal) => {
+        impl $crate::platform::Port for $t {
+            const NAME: &'static str = $name;
+        }
+    };
+}
+
 impl Platform {
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Зарегистрировать реализацию порта под его именем.
-    ///
-    /// Имя — то же, что плагины указывают в `requires`/`provides` манифеста;
-    /// договорённость — константа `PORT` рядом с трейтом (напр.
-    /// `ObjectRepo::PORT`), чтобы строка и тип не разъехались.
-    pub fn provide<T: ?Sized + Send + Sync + 'static>(
-        &mut self,
-        name: &'static str,
-        svc: Arc<T>,
-    ) -> &mut Self {
+    /// Зарегистрировать реализацию порта. Имя берётся у типа (`Port::NAME`).
+    pub fn provide<T: ?Sized + Port>(&mut self, svc: Arc<T>) -> &mut Self {
         self.services.insert(TypeId::of::<T>(), Box::new(svc));
-        self.provided.push(name);
+        self.provided.push(T::NAME);
         self
     }
 
@@ -98,12 +112,6 @@ pub struct Install {
     pub cors_locked: bool,
 }
 
-/// Имя службы фактов установки.
-pub const INSTALL: &str = "Install";
-
-/// Имя службы состава плагинов.
-pub const ENABLED_PLUGINS: &str = "EnabledPlugins";
-
 /// Состав включённых плагинов — для `/config` и проверок «а этот включён?».
 ///
 /// Служба, а не глобал: два приложения в одном процессе собираются из разных
@@ -143,6 +151,9 @@ mod tests {
     trait Greeter: Send + Sync {
         fn hi(&self) -> &'static str;
     }
+    // Имя порта объявляется рядом с типом — второго источника истины нет.
+    crate::port!(dyn Greeter, "Greeter");
+
     struct Ru;
     impl Greeter for Ru {
         fn hi(&self) -> &'static str {
@@ -151,9 +162,18 @@ mod tests {
     }
 
     #[test]
+    fn port_name_comes_from_the_type() {
+        // Имя в реестре — то же, что объявлено у типа: разъехаться нечему.
+        assert_eq!(<dyn Greeter as Port>::NAME, "Greeter");
+        let mut p = Platform::new();
+        p.provide::<dyn Greeter>(Arc::new(Ru));
+        assert_eq!(p.provided(), [<dyn Greeter as Port>::NAME]);
+    }
+
+    #[test]
     fn provides_and_resolves_by_type() {
         let mut p = Platform::new();
-        p.provide::<dyn Greeter>("Greeter", Arc::new(Ru));
+        p.provide::<dyn Greeter>(Arc::new(Ru));
         assert_eq!(p.require::<dyn Greeter>().hi(), "привет");
         assert!(p.has("Greeter"));
     }
@@ -165,3 +185,6 @@ mod tests {
         assert!(!p.has("Greeter"));
     }
 }
+
+crate::port!(Install, "Install");
+crate::port!(EnabledPlugins, "EnabledPlugins");

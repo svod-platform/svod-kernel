@@ -46,14 +46,6 @@ impl RoleModel {
     }
 }
 
-/// Имя службы модели ролей: её кладёт в реестр продукт.
-///
-/// Раньше модель жила в глобальном `OnceLock`. Это делало невозможным два
-/// продукта в одном процессе (у Репозитория роли говорят ещё и о том, КТО
-/// человек: сотрудник, студент, внешний) и прятало зависимость: проверка прав
-/// молча спрашивала процесс, а не приложение.
-pub const ROLE_MODEL: &str = "RoleModel";
-
 impl RoleModel {
     /// Разрешена ли роли эта возможность.
     pub fn has_cap(&self, role_id: &str, cap: &str) -> bool {
@@ -65,3 +57,5 @@ impl RoleModel {
         role_id != self.anonymous && self.role(role_id).is_some()
     }
 }
+
+crate::port!(RoleModel, "RoleModel");

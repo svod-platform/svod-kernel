@@ -17,3 +17,5 @@ pub trait SettingsRepo: Send + Sync {
     /// Upsert набора настроек (по ключу).
     async fn put_settings(&self, kv: Vec<(String, String)>) -> ApiResult<()>;
 }
+
+crate::port!(dyn SettingsRepo, "SettingsRepo");

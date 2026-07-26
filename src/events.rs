@@ -76,9 +76,6 @@ impl Event {
     }
 }
 
-/// Имя службы шины событий.
-pub const EVENT_BUS: &str = "EventBus";
-
 /// Шина событий ПРИЛОЖЕНИЯ: живые обновления (SSE) и материализация
 /// уведомлений.
 ///
@@ -218,3 +215,5 @@ type NotifyFuture<'a> = std::pin::Pin<Box<dyn std::future::Future<Output = ()> +
 
 /// Обработчик материализации: (событие, логин инициатора) → работа.
 pub type Notifier = Box<dyn for<'a> Fn(&'a Event, &'a str) -> NotifyFuture<'a> + Send + Sync>;
+
+crate::port!(EventBus, "EventBus");

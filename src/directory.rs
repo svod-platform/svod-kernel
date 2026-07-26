@@ -21,9 +21,6 @@ pub struct DirectoryEntry {
     pub role: String,
 }
 
-/// Имя порта: справочник людей платформы.
-pub const DIRECTORY: &str = "Directory";
-
 /// Справочник людей: кто вообще известен установке.
 ///
 /// Контракт ядра, источник — плагин (у нас учётки: встроенные аккаунты ∪
@@ -91,3 +88,5 @@ pub async fn email_of(p: &crate::AppState, username: &str) -> Option<String> {
         None => None,
     }
 }
+
+crate::port!(dyn Directory, "Directory");

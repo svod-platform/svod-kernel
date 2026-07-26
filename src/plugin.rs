@@ -136,9 +136,6 @@ pub trait Plugin: Send + Sync {
     }
 }
 
-/// Имя службы реестра плагинов.
-pub const PLUGIN_REGISTRY: &str = "PluginRegistry";
-
 /// Реестр плагинов: держит зарегистрированные плагины и множество выключенных,
 /// резолвит фактическую включённость (с учётом зависимостей) и собирает роутер.
 pub struct PluginRegistry {
@@ -460,3 +457,5 @@ mod tests {
         assert_eq!(reg.enabled_ids(), vec!["a".to_string()]);
     }
 }
+
+crate::port!(PluginRegistry, "PluginRegistry");

@@ -38,9 +38,6 @@ pub struct LinkCheck {
     pub http_code: Option<u16>,
 }
 
-/// Имя службы проверки ссылок.
-pub const LINK_CHECK: &str = "LinkCheck";
-
 /// Проверка доступности ссылок-артефактов ПРИЛОЖЕНИЯ.
 ///
 /// Раньше выключатель и список разрешённых хостов лежали в глобальных
@@ -200,3 +197,5 @@ impl LinkChecker {
         }
     }
 }
+
+crate::port!(LinkChecker, "LinkCheck");

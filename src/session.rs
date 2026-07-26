@@ -17,9 +17,6 @@ use crate::domain::access::{AuthUser, Role};
 /// Имя cookie нашей сессии.
 pub const COOKIE: &str = "session";
 
-/// Имя службы сессий.
-pub const SESSION: &str = "Session";
-
 /// Механизм сессии: подпись и разбор cookie-токена.
 ///
 /// Раньше секрет лежал в глобальном `OnceLock`, то есть был общим на процесс —
@@ -124,3 +121,5 @@ where
         Ok(CurrentUser(user))
     }
 }
+
+crate::port!(Session, "Session");
