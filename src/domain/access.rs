@@ -10,6 +10,60 @@ pub struct AuthUser {
     pub sub: String,
     pub name: String,
     pub role: Role,
+    /// Модель ролей ЭТОГО приложения: какие роли есть и что каждая может.
+    ///
+    /// Раньше модель лежала в глобальном `OnceLock`, и `role.can(...)` молча
+    /// спрашивал её у процесса — значит, два продукта в одном процессе делили
+    /// чужие права. Теперь она попадает сюда один раз, при аутентификации, из
+    /// реестра служб приложения.
+    pub model: Option<std::sync::Arc<crate::authz::RoleModel>>,
+}
+
+impl AuthUser {
+    /// Разрешена ли пользователю возможность (`admin`, `object.create`, …).
+    pub fn can(&self, cap: &str) -> bool {
+        self.model
+            .as_ref()
+            .and_then(|m| m.role(self.role.key()))
+            .is_some_and(|r| r.caps.contains(&cap))
+    }
+
+    /// Посетитель без сессии.
+    pub fn is_guest(&self) -> bool {
+        match &self.model {
+            Some(m) => self.role.key() == m.anonymous,
+            None => true,
+        }
+    }
+
+    /// Уровень допуска к содержимому (0 — роль неизвестна модели).
+    pub fn clearance(&self) -> u8 {
+        self.model
+            .as_ref()
+            .and_then(|m| m.role(self.role.key()))
+            .map(|r| r.clearance)
+            .unwrap_or(0)
+    }
+
+    /// Русская подпись роли (для журнала аудита).
+    pub fn role_label(&self) -> &'static str {
+        self.model
+            .as_ref()
+            .and_then(|m| m.role(self.role.key()))
+            .map(|r| r.label_ru)
+            .unwrap_or("")
+    }
+
+    /// Гость этого приложения (роль по модели, без сессии).
+    pub fn guest(model: Option<std::sync::Arc<crate::authz::RoleModel>>) -> Self {
+        let role = Role::new(model.as_ref().map(|m| m.anonymous).unwrap_or("guest"));
+        AuthUser {
+            sub: String::new(),
+            name: "Гость".into(),
+            role,
+            model,
+        }
+    }
 }
 
 /// Роль — СТРОКОВЫЙ идентификатор из модели проекта (`author`, `moderator`, …).
@@ -31,22 +85,6 @@ impl Role {
     /// Это конкретная роль?
     pub fn is(&self, id: &str) -> bool {
         self.0 == id
-    }
-    /// Разрешена ли роли возможность (`admin`, `object.create`, …).
-    pub fn can(&self, cap: &str) -> bool {
-        crate::authz::has_cap(&self.0, cap)
-    }
-    /// Уровень допуска к содержимому.
-    pub fn clearance(&self) -> u8 {
-        crate::authz::clearance(&self.0)
-    }
-    /// Русская подпись для журнала аудита.
-    pub fn label(&self) -> &'static str {
-        crate::authz::label(&self.0)
-    }
-    /// Посетитель без сессии.
-    pub fn is_guest(&self) -> bool {
-        self.0 == crate::authz::anonymous()
     }
 }
 

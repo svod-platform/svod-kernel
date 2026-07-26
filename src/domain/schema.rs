@@ -6,7 +6,6 @@
 //! их отдаёт эндпоинт `/schema`, а движок (валидация из схемы, JSONB-хранение,
 //! динамическая форма) подключается на следующих шагах. Имена полей — camelCase,
 //! совпадают с ключами `translations`/DTO.
-use std::sync::OnceLock;
 
 use serde::Serialize;
 use utoipa::ToSchema;
@@ -191,14 +190,11 @@ impl ObjectSchema {
     }
 }
 
-static SCHEMA: OnceLock<ObjectSchema> = OnceLock::new();
-
-/// Зарегистрировать схему продукта (один раз при старте, в `app::build_app`).
-pub fn set_schema(schema: ObjectSchema) {
-    let _ = SCHEMA.set(schema);
-}
-
-/// Зарегистрированная схема продукта (если задана).
-pub fn schema() -> Option<&'static ObjectSchema> {
-    SCHEMA.get()
-}
+/// Имя службы: схему продукта кладёт в реестр сам продукт, а плагины берут её
+/// оттуда.
+///
+/// Раньше схема жила в глобальном `OnceLock`. Это давало два зла: два продукта
+/// в одном процессе делили одну схему, а код, работавший до её установки, молча
+/// получал «схемы нет» — так карточка однажды сохранялась БЕЗ продуктовых полей
+/// и без ошибки.
+pub const OBJECT_SCHEMA: &str = "ObjectSchema";

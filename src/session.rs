@@ -68,8 +68,14 @@ pub fn encode_session(sub: &str, name: &str, role: Role) -> String {
     .expect("jwt encode")
 }
 
-/// Декодировать cookie-токен в личность. Используется экстрактором и гейтами.
-pub fn decode_token(token: &str) -> Option<AuthUser> {
+/// Декодировать cookie-токен в личность.
+///
+/// `model` — модель ролей ПРИЛОЖЕНИЯ: она попадает в личность, чтобы проверки
+/// прав не спрашивали её у глобальной статики процесса.
+pub fn decode_token(
+    token: &str,
+    model: Option<std::sync::Arc<crate::authz::RoleModel>>,
+) -> Option<AuthUser> {
     let data = decode::<Claims>(
         token,
         &DecodingKey::from_secret(secret().as_bytes()),
@@ -80,6 +86,7 @@ pub fn decode_token(token: &str) -> Option<AuthUser> {
         sub: data.claims.sub,
         name: data.claims.name,
         role: Role::new(data.claims.role),
+        model,
     })
 }
 
@@ -90,20 +97,24 @@ pub struct CurrentUser(pub AuthUser);
 impl<S> FromRequestParts<S> for CurrentUser
 where
     S: Send + Sync,
+    crate::AppState: axum::extract::FromRef<S>,
 {
     type Rejection = Infallible;
-    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Self::Rejection> {
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        use axum::extract::FromRef;
+
+        // Модель ролей берём из реестра служб ЭТОГО приложения: раньше она
+        // бралась из глобала, и права зависели от того, какой продукт стартовал
+        // в процессе первым.
+        let platform = crate::AppState::from_ref(state);
+        let model = platform.get::<crate::authz::RoleModel>();
         let jar = CookieJar::from_headers(&parts.headers);
         let user = jar
             .get(COOKIE)
             .map(|c| c.value().to_string())
             .as_deref()
-            .and_then(decode_token)
-            .unwrap_or_else(|| AuthUser {
-                sub: String::new(),
-                name: "Гость".into(),
-                role: Role::new(crate::authz::anonymous()),
-            });
+            .and_then(|t| decode_token(t, model.clone()))
+            .unwrap_or_else(|| AuthUser::guest(model));
         Ok(CurrentUser(user))
     }
 }

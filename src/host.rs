@@ -23,15 +23,19 @@ pub async fn healthz() -> &'static str {
 /// Middleware: пускает к Swagger только администратора (по cookie/JWT).
 /// Нет сессии → 401, иная роль → 403. Cookie приходит same-origin (за reverse-proxy
 /// фронт и API на одном домене; в dev — через vite-прокси).
-pub async fn require_admin(req: Request, next: Next) -> Response {
+pub async fn require_admin(
+    axum::extract::State(state): axum::extract::State<crate::AppState>,
+    req: Request,
+    next: Next,
+) -> Response {
     let jar = CookieJar::from_headers(req.headers());
     let user = jar
         .get(COOKIE)
         .map(|c| c.value().to_string())
         .as_deref()
-        .and_then(decode_token);
+        .and_then(|t| decode_token(t, state.get::<crate::authz::RoleModel>()));
     match user {
-        Some(u) if u.role.can(ADMIN) => next.run(req).await,
+        Some(u) if u.can(ADMIN) => next.run(req).await,
         Some(_) => (
             StatusCode::FORBIDDEN,
             "Swagger доступен только администратору",

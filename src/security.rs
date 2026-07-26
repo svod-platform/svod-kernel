@@ -96,7 +96,8 @@ fn user_agent(headers: &HeaderMap) -> String {
 fn current_user(headers: &HeaderMap) -> String {
     let jar = CookieJar::from_headers(headers);
     jar.get(crate::session::COOKIE)
-        .and_then(|c| crate::session::decode_token(c.value()))
+        // Для лога хватает логина и роли из токена; модель ролей здесь не нужна.
+        .and_then(|c| crate::session::decode_token(c.value(), None))
         .map(|u| format!("{}:{:?}", u.sub, u.role))
         .unwrap_or_else(|| "guest".into())
 }

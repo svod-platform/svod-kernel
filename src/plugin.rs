@@ -12,7 +12,6 @@
 //! `airegistry-kernel`. OpenAPI и миграции в этот заход остаются
 //! централизованными (агрегация из плагинов — следующий этап).
 use std::collections::HashSet;
-use std::sync::OnceLock;
 
 use axum::Router;
 
@@ -103,7 +102,7 @@ pub trait Plugin: Send + Sync {
     /// собирала конфигурацию ЕЛК, MDM и шины сама — и добавление плагина с
     /// настройками требовало правки общего кода. Теперь плагин достаёт своё сам.
     /// Вызывается при старте и при каждом сохранении настроек в админке.
-    fn configure(&self, _settings: &crate::domain::settings::Settings) {}
+    fn configure(&self, _platform: &AppState, _settings: &crate::domain::settings::Settings) {}
 
     /// Миграции своих таблиц. По умолчанию — нет.
     fn migrations(&self) -> &'static [crate::migrations::Migration] {
@@ -243,9 +242,9 @@ impl PluginRegistry {
     }
 
     /// Раздать настройки всем включённым плагинам.
-    pub fn configure_all(&self, settings: &crate::domain::settings::Settings) {
+    pub fn configure_all(&self, platform: &AppState, settings: &crate::domain::settings::Settings) {
         for p in self.enabled() {
-            p.configure(settings);
+            p.configure(platform, settings);
         }
     }
 
@@ -275,20 +274,6 @@ impl PluginRegistry {
     pub fn nav(&self) -> Vec<NavContribution> {
         self.enabled().into_iter().flat_map(|p| p.nav()).collect()
     }
-}
-
-/// Идентификаторы включённых плагинов, зафиксированные хостом при старте —
-/// чтобы `/config` мог отдать их фронту без доступа к реестру.
-static ENABLED_IDS: OnceLock<Vec<String>> = OnceLock::new();
-
-/// Зафиксировать список включённых плагинов (вызывается один раз в `build_app`).
-pub fn set_enabled_ids(ids: Vec<String>) {
-    let _ = ENABLED_IDS.set(ids);
-}
-
-/// Список включённых плагинов для клиентского конфига.
-pub fn enabled_ids() -> Vec<String> {
-    ENABLED_IDS.get().cloned().unwrap_or_default()
 }
 
 #[cfg(test)]

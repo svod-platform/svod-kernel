@@ -80,11 +80,6 @@ impl Platform {
 
 // ── Факты запуска, которые спрашивают плагины и интерфейс ────────────────────
 
-/// Демонстрационная ли это установка.
-pub fn demo_data() -> bool {
-    install().demo_data
-}
-
 /// Факты об установке: то, что верно для всего запуска и что может спросить
 /// ЛЮБОЙ плагин.
 ///
@@ -103,35 +98,42 @@ pub struct Install {
     pub cors_locked: bool,
 }
 
-static INSTALL: std::sync::OnceLock<Install> = std::sync::OnceLock::new();
+/// Имя службы фактов установки.
+pub const INSTALL: &str = "Install";
 
-/// Записать факты установки (один раз при старте).
-pub fn set_install(i: Install) {
-    let _ = INSTALL.set(i);
-}
+/// Имя службы состава плагинов.
+pub const ENABLED_PLUGINS: &str = "EnabledPlugins";
 
-pub fn install() -> Install {
-    INSTALL.get().copied().unwrap_or_default()
-}
-
-/// Прод-режим установки.
-pub fn prod_mode() -> bool {
-    install().prod_mode
-}
-
-static CURRENT: std::sync::OnceLock<crate::AppState> = std::sync::OnceLock::new();
-
-/// Запомнить собранный реестр служб (один раз при старте).
+/// Состав включённых плагинов — для `/config` и проверок «а этот включён?».
 ///
-/// Нужен кросс-каттингу, который живёт вне обработчиков и не получает состояние
-/// через axum — например, рассылке уведомлений по событию.
-pub fn set_current(p: crate::AppState) {
-    let _ = CURRENT.set(p);
-}
+/// Служба, а не глобал: два приложения в одном процессе собираются из разных
+/// наборов плагинов, и общий список сделал бы ответ `/config` враньём для
+/// одного из них.
+#[derive(Debug, Clone, Default)]
+pub struct EnabledPlugins(pub Vec<String>);
 
-/// Реестр служб платформы, если он уже собран.
-pub fn current() -> Option<crate::AppState> {
-    CURRENT.get().cloned()
+impl Platform {
+    /// Факты установки (значения по умолчанию, если продукт их не положил).
+    pub fn install(&self) -> Install {
+        self.get::<Install>().map(|i| *i).unwrap_or_default()
+    }
+
+    /// Демонстрационная ли это установка.
+    pub fn demo_data(&self) -> bool {
+        self.install().demo_data
+    }
+
+    /// Прод-режим установки.
+    pub fn prod_mode(&self) -> bool {
+        self.install().prod_mode
+    }
+
+    /// Включённые плагины.
+    pub fn enabled_plugins(&self) -> Vec<String> {
+        self.get::<EnabledPlugins>()
+            .map(|p| p.0.clone())
+            .unwrap_or_default()
+    }
 }
 
 #[cfg(test)]

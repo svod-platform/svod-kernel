@@ -9,7 +9,6 @@
 //! набор ВОЗМОЖНОСТЕЙ (строк) и уровень допуска. Состав ролей объявляет проект
 //! ([`set_model`] при старте), а плагины спрашивают не «ты админ?», а «тебе можно
 //! модерировать?» — и не знают, какие роли существуют.
-use std::sync::OnceLock;
 
 /// Возможности, общие для любого проекта платформы.
 pub mod caps {
@@ -47,47 +46,22 @@ impl RoleModel {
     }
 }
 
-static MODEL: OnceLock<RoleModel> = OnceLock::new();
+/// Имя службы модели ролей: её кладёт в реестр продукт.
+///
+/// Раньше модель жила в глобальном `OnceLock`. Это делало невозможным два
+/// продукта в одном процессе (у Репозитория роли говорят ещё и о том, КТО
+/// человек: сотрудник, студент, внешний) и прятало зависимость: проверка прав
+/// молча спрашивала процесс, а не приложение.
+pub const ROLE_MODEL: &str = "RoleModel";
 
-/// Зарегистрировать модель ролей проекта (один раз при старте).
-pub fn set_model(m: RoleModel) {
-    let _ = MODEL.set(m);
-}
+impl RoleModel {
+    /// Разрешена ли роли эта возможность.
+    pub fn has_cap(&self, role_id: &str, cap: &str) -> bool {
+        self.role(role_id).is_some_and(|r| r.caps.contains(&cap))
+    }
 
-/// Модель ролей проекта, если задана.
-pub fn model() -> Option<&'static RoleModel> {
-    MODEL.get()
-}
-
-/// Разрешена ли роли эта возможность.
-pub fn has_cap(role_id: &str, cap: &str) -> bool {
-    model()
-        .and_then(|m| m.role(role_id))
-        .is_some_and(|r| r.caps.contains(&cap))
-}
-
-/// Уровень допуска роли (0 — если роль неизвестна).
-pub fn clearance(role_id: &str) -> u8 {
-    model()
-        .and_then(|m| m.role(role_id))
-        .map(|r| r.clearance)
-        .unwrap_or(0)
-}
-
-/// Человекочитаемая метка роли (для аудита и интерфейса).
-pub fn label(role_id: &str) -> &'static str {
-    model()
-        .and_then(|m| m.role(role_id))
-        .map(|r| r.label_ru)
-        .unwrap_or("")
-}
-
-/// Идентификатор роли посетителя без сессии.
-pub fn anonymous() -> &'static str {
-    model().map(|m| m.anonymous).unwrap_or("guest")
-}
-
-/// Идентификатор роли по умолчанию.
-pub fn default_role() -> &'static str {
-    model().map(|m| m.default).unwrap_or("reader")
+    /// Известна ли роль модели и назначаема ли она (гость — не назначается).
+    pub fn assignable(&self, role_id: &str) -> bool {
+        role_id != self.anonymous && self.role(role_id).is_some()
+    }
 }
