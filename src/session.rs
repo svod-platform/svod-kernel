@@ -9,88 +9,42 @@ use std::convert::Infallible;
 use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
 use axum_extra::extract::cookie::CookieJar;
-use jsonwebtoken::{DecodingKey, EncodingKey, Header, Validation, decode, encode};
-use serde::{Deserialize, Serialize};
 
 use crate::domain::access::{AuthUser, Role};
 
 /// Имя cookie нашей сессии.
 pub const COOKIE: &str = "session";
 
-/// Механизм сессии: подпись и разбор cookie-токена.
+/// Механизм сессии приложения: подпись и разбор cookie-токена.
 ///
-/// Раньше секрет лежал в глобальном `OnceLock`, то есть был общим на процесс —
-/// два приложения с разными секретами делили первый, и сессия одного проходила
-/// в другом. Теперь это служба приложения; кто её кладёт, решает продукт (у нас
-/// — плагин входа, он же читает `AUTH_SECRET`).
-pub struct Session {
-    secret: String,
-}
-
-impl Session {
-    pub fn new(secret: impl Into<String>) -> Self {
-        Session {
-            secret: secret.into(),
-        }
-    }
-
-    /// Секрет подписи — для продуктовых токенов на том же ключе (например,
-    /// промежуточный pre-2FA токен). Основная сессия кодируется `encode`.
-    pub fn signing_secret(&self) -> &str {
-        &self.secret
-    }
-
-    /// Совпадает ли секрет с переданным (проверка «секрет не дефолтный» для
-    /// экрана первичной настройки — само значение наружу не отдаём).
-    pub fn is_dev_secret(&self, dev: &str) -> bool {
-        self.secret == dev
-    }
-
+/// Ядро описывает контракт (кто такой пользователь и как достать его из
+/// запроса), но не формат токена: JWT — одна из реализаций, её приносит плагин
+/// входа. Раньше подпись лежала прямо здесь, и `jsonwebtoken` компилировался в
+/// любом проекте платформы, даже там, где сессии устроены иначе.
+pub trait Session: Send + Sync {
     /// Подписать сессионный токен для личности.
-    pub fn encode(&self, sub: &str, name: &str, role: Role) -> String {
-        let claims = Claims {
-            sub: sub.to_string(),
-            name: name.to_string(),
-            role: role.key().to_string(),
-            exp: jsonwebtoken::get_current_timestamp() + 12 * 3600,
-        };
-        encode(
-            &Header::default(),
-            &claims,
-            &EncodingKey::from_secret(self.secret.as_bytes()),
-        )
-        .expect("jwt encode")
-    }
+    fn encode(&self, sub: &str, name: &str, role: Role) -> String;
 
-    /// Разобрать cookie-токен в личность. `model` — модель ролей приложения:
-    /// она попадает в личность, чтобы проверки прав не спрашивали её у процесса.
-    pub fn decode(
+    /// Разобрать токен в личность. `model` — модель ролей приложения: она
+    /// попадает в личность, чтобы проверки прав не спрашивали её у процесса.
+    fn decode(
         &self,
         token: &str,
         model: Option<std::sync::Arc<crate::authz::RoleModel>>,
-    ) -> Option<AuthUser> {
-        let data = decode::<Claims>(
-            token,
-            &DecodingKey::from_secret(self.secret.as_bytes()),
-            &Validation::default(),
-        )
-        .ok()?;
-        Some(AuthUser {
-            sub: data.claims.sub,
-            name: data.claims.name,
-            role: Role::new(data.claims.role),
-            model,
-        })
+    ) -> Option<AuthUser>;
+
+    /// Секрет подписи — для продуктовых токенов на том же ключе (например,
+    /// промежуточный pre-2FA токен плагина входа).
+    fn signing_secret(&self) -> &str;
+
+    /// Совпадает ли секрет с переданным (проверка «секрет не дефолтный» для
+    /// экрана первичной настройки — само значение наружу не отдаём).
+    fn is_dev_secret(&self, dev: &str) -> bool {
+        self.signing_secret() == dev
     }
 }
 
-#[derive(Serialize, Deserialize)]
-struct Claims {
-    sub: String,
-    name: String,
-    role: String,
-    exp: u64,
-}
+crate::port!(dyn Session, "Session");
 
 /// Текущий пользователь из cookie-сессии. Нет валидной сессии → гость
 /// (неавторизованный читатель публичных сведений).
@@ -112,7 +66,7 @@ where
         let model = platform.get::<crate::authz::RoleModel>();
         let jar = CookieJar::from_headers(&parts.headers);
         let user = platform
-            .get::<Session>()
+            .get::<dyn Session>()
             .and_then(|session| {
                 jar.get(COOKIE)
                     .and_then(|c| session.decode(c.value(), model.clone()))
@@ -121,5 +75,3 @@ where
         Ok(CurrentUser(user))
     }
 }
-
-crate::port!(Session, "Session");

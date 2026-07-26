@@ -19,36 +19,10 @@ tracing = "0.1"
 async-trait = "0.1"
 # Ошибки домена рендерятся в HTTP-ответ (AppError: IntoResponse).
 axum = "0.8"
-# Шина событий: локальный broadcast + опциональный Redis fan-out (multi-instance).
-redis = { version = "1.2", default-features = false, features = [
-	"aio",
-	"tokio-comp",
-] }
 tokio = { version = "1", features = ["rt", "macros", "sync", "time"] }
-tokio-stream = { version = "0.1", features = ["sync"] }
 # Сессионная аутентификация: JWT-cookie + экстрактор текущего пользователя.
 axum-extra = { version = "0.12", features = ["cookie"] }
-jsonwebtoken = { version = "11", default-features = false, features = [
-	"rust_crypto",
-] }
-# Проверка доступности артефактов-ссылок (linkcheck): HEAD-запрос с блокировкой
-# приватных адресов. Провайдер TLS-крипто ставится процессом (см. app::build_app).
-reqwest = { version = "0.13", default-features = false, features = [
-	"rustls-no-provider",
-	"webpki-roots",
-] }
-# Декодирование строки запроса при поиске сигнатур атак.
-urlencoding = "2"
-# Отправка почты (уведомления, проверка настроек) — платформенная возможность.
-lettre = { version = "0.11", default-features = false, features = [
-	"builder",
-	"smtp-transport",
-	"tokio1",
-	"tokio1-rustls-tls",
-] }
 anyhow = "1"
-# Слой CORS в обвязке запуска.
-tower-http = { version = "0.7", features = ["cors", "trace"] }
 # Ручка хранилища (`storage`): тип пула соединений — общий словарь платформы,
 # чтобы каждый плагин мог принести СВОИ таблицы и запросы, а не дописывать их
 # в общий репозиторий продукта.
