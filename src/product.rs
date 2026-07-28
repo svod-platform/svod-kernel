@@ -51,3 +51,20 @@ impl Products {
         self.0.iter().map(|p| p.id()).collect()
     }
 }
+
+/// Сведения о продукте, которые видит интерфейс.
+///
+/// Версия здесь — версия ХОСТА продукта (его `CARGO_PKG_VERSION`), а не
+/// платформенного плагина. Это не мелочь: `/config` показывает её
+/// пользователю, а выкат беты штампует версию из тега именно в манифест
+/// хоста. Пока эндпоинт отдавал `env!("CARGO_PKG_VERSION")` своего крейта, в
+/// интерфейс уходила версия плагина — образ помечен одним, приложение
+/// рапортует другое.
+#[derive(Debug, Clone)]
+pub struct ProductInfo {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub version: &'static str,
+}
+
+crate::port!(ProductInfo, "ProductInfo");
