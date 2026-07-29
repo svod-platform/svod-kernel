@@ -13,6 +13,10 @@
 /// Запись справочника: логин и отображаемое имя.
 #[derive(Clone, Debug)]
 pub struct DirectoryEntry {
+    /// Стабильный идентификатор личности (см. [`crate::domain::access::AuthUser::uid`]):
+    /// по нему плагины резолвят актора домена в логин/ФИО для отображения. Наружу
+    /// (в HTTP-ответах учёток) не отдаётся.
+    pub uid: String,
     pub username: String,
     pub name: String,
     /// Адрес почты, если известен: нужен рассылке уведомлений и проверке SMTP.
@@ -45,6 +49,20 @@ pub trait Directory: Send + Sync {
     /// Есть ли такая учётка в справочнике.
     async fn contains(&self, username: &str) -> bool {
         self.entries().await.iter().any(|u| u.username == username)
+    }
+
+    /// Запись справочника по стабильному `uid` (актору домена), если известна.
+    async fn entry_by_uid(&self, uid: &str) -> Option<DirectoryEntry> {
+        if uid.is_empty() {
+            return None;
+        }
+        self.entries().await.into_iter().find(|u| u.uid == uid)
+    }
+
+    /// Логин по стабильному `uid` (актору домена): для резолва uid→username при
+    /// отображении. `None`, если такого актора нет в справочнике.
+    async fn username_of_uid(&self, uid: &str) -> Option<String> {
+        self.entry_by_uid(uid).await.map(|u| u.username)
     }
 
     /// Адрес почты по логину, если известен.
@@ -85,6 +103,14 @@ pub async fn contains(p: &crate::AppState, username: &str) -> bool {
 pub async fn email_of(p: &crate::AppState, username: &str) -> Option<String> {
     match p.get::<dyn Directory>() {
         Some(d) => d.email_of(username).await,
+        None => None,
+    }
+}
+
+/// Логин по стабильному `uid` (актору домена), если источник зарегистрирован.
+pub async fn username_of_uid(p: &crate::AppState, uid: &str) -> Option<String> {
+    match p.get::<dyn Directory>() {
+        Some(d) => d.username_of_uid(uid).await,
         None => None,
     }
 }

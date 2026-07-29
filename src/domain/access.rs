@@ -7,6 +7,11 @@ use utoipa::ToSchema;
 /// в будущем — из Keycloak (тот же тип на выходе слоя аутентификации).
 #[derive(Debug, Clone)]
 pub struct AuthUser {
+    /// СТАБИЛЬНЫЙ идентификатор личности (актор для домена): id локального
+    /// пользователя, oidc-sub или логин встроенного аккаунта. В отличие от `sub`
+    /// (это логин) — не меняется при переименовании и уникален у источника.
+    /// Для гостя пуст. Наружу (в `/users`, `/me`) НЕ отдаётся.
+    pub uid: String,
     pub sub: String,
     pub name: String,
     pub role: Role,
@@ -20,6 +25,11 @@ pub struct AuthUser {
 }
 
 impl AuthUser {
+    /// Стабильный идентификатор личности (актор). Пуст у гостя.
+    pub fn uid(&self) -> &str {
+        &self.uid
+    }
+
     /// Разрешена ли пользователю возможность (`admin`, `object.create`, …).
     pub fn can(&self, cap: &str) -> bool {
         self.model
@@ -58,6 +68,7 @@ impl AuthUser {
     pub fn guest(model: Option<std::sync::Arc<crate::authz::RoleModel>>) -> Self {
         let role = Role::new(model.as_ref().map(|m| m.anonymous).unwrap_or("guest"));
         AuthUser {
+            uid: String::new(),
             sub: String::new(),
             name: "Гость".into(),
             role,
