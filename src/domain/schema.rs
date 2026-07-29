@@ -83,6 +83,12 @@ impl FieldDescriptor {
         self.label_ru = ru;
         self
     }
+    /// Английская подпись поля. Без неё интерфейс на английском показывает
+    /// русскую: `label_en` пуст, и остаётся только откат на `label_ru`.
+    pub fn label_en(mut self, en: &'static str) -> Self {
+        self.label_en = en;
+        self
+    }
     pub fn translatable(mut self) -> Self {
         self.translatable = true;
         self
