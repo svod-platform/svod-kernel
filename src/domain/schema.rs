@@ -54,6 +54,13 @@ pub struct FieldDescriptor {
     /// Вид справочника для `FieldKind::Reference`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reference_kind: Option<&'static str>,
+    /// Значения поля — КОДЫ карточек этого же реестра, а не свободный текст.
+    /// Интерфейс по ним строит ссылки; введённое «мимо» кода ссылкой не станет и
+    /// показывается как «недоступно» — но узнать об этом можно было только на
+    /// опубликованной карточке. Признак объявляет продукт: ядро не знает, какие
+    /// его поля ссылаются на объекты.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub refs_objects: bool,
     /// Поле задаёт ВЛАДЕЛЬЦА объекта: его значение (ФИО/логин) даёт человеку права
     /// на карточку (`domain::access::owns`). У реестра ИИ это бизнес- и технический
     /// владелец, у публикаций — например, ответственный автор. Ядро не знает имён
@@ -76,6 +83,7 @@ impl FieldDescriptor {
             label_en: "",
             enum_options: None,
             reference_kind: None,
+            refs_objects: false,
             owner: false,
         }
     }
@@ -87,6 +95,11 @@ impl FieldDescriptor {
     /// русскую: `label_en` пуст, и остаётся только откат на `label_ru`.
     pub fn label_en(mut self, en: &'static str) -> Self {
         self.label_en = en;
+        self
+    }
+    /// Значения — коды карточек реестра (см. [`FieldDescriptor::refs_objects`]).
+    pub fn refs_objects(mut self) -> Self {
+        self.refs_objects = true;
         self
     }
     pub fn translatable(mut self) -> Self {
