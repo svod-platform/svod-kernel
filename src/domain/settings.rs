@@ -77,6 +77,16 @@ pub struct Settings {
     pub support_phone: String,
     /// Внутренний телефон поддержки (пусто → не показывать).
     pub support_ext: String,
+
+    // ── LLM-микросервис (расширение терсовых отчётов) ───────────
+    /// Полный URL completions-эндпоинта (Open WebUI/Ollama-совместимый).
+    pub webui_url: String,
+    /// Bearer-токен LLM-шлюза (наружу не отдаётся, только признак «задан»).
+    pub webui_token: String,
+    /// Имя модели (напр. `gemma3:12b`).
+    pub webui_model: String,
+    /// Системный промпт (опционально).
+    pub webui_system_prompt: String,
 }
 
 impl Default for Settings {
@@ -106,6 +116,10 @@ impl Default for Settings {
             support_email: String::new(),
             support_phone: String::new(),
             support_ext: String::new(),
+            webui_url: String::new(),
+            webui_token: String::new(),
+            webui_model: "gemma3:12b".into(),
+            webui_system_prompt: String::new(),
         }
     }
 }
@@ -188,6 +202,18 @@ impl Settings {
         if let Some(v) = m.get("support_ext") {
             s.support_ext = v.clone();
         }
+        if let Some(v) = m.get("webui_url") {
+            s.webui_url = v.clone();
+        }
+        if let Some(v) = m.get("webui_token") {
+            s.webui_token = v.clone();
+        }
+        if let Some(v) = m.get("webui_model") {
+            s.webui_model = v.clone();
+        }
+        if let Some(v) = m.get("webui_system_prompt") {
+            s.webui_system_prompt = v.clone();
+        }
         s
     }
 
@@ -227,6 +253,13 @@ impl Settings {
             ("support_email".into(), self.support_email.clone()),
             ("support_phone".into(), self.support_phone.clone()),
             ("support_ext".into(), self.support_ext.clone()),
+            ("webui_url".into(), self.webui_url.clone()),
+            ("webui_token".into(), self.webui_token.clone()),
+            ("webui_model".into(), self.webui_model.clone()),
+            (
+                "webui_system_prompt".into(),
+                self.webui_system_prompt.clone(),
+            ),
         ]
     }
 
@@ -250,6 +283,11 @@ impl Settings {
     /// Исходящие вызовы в ESB настроены, если задана база.
     pub fn esb_configured(&self) -> bool {
         !self.esb_base_url.trim().is_empty()
+    }
+
+    /// LLM-микросервис настроен, если задан URL completions-эндпоинта.
+    pub fn llm_configured(&self) -> bool {
+        !self.webui_url.trim().is_empty()
     }
 }
 
@@ -277,6 +315,10 @@ pub struct EnvOverrides {
     pub esb_username: Option<String>,
     pub esb_password: Option<String>,
     pub esb_source_system_name: Option<String>,
+    pub webui_url: Option<String>,
+    pub webui_token: Option<String>,
+    pub webui_model: Option<String>,
+    pub webui_system_prompt: Option<String>,
 }
 
 impl EnvOverrides {
@@ -342,6 +384,18 @@ impl EnvOverrides {
         if let Some(v) = &self.esb_source_system_name {
             s.esb_source_system_name = v.clone();
         }
+        if let Some(v) = &self.webui_url {
+            s.webui_url = v.clone();
+        }
+        if let Some(v) = &self.webui_token {
+            s.webui_token = v.clone();
+        }
+        if let Some(v) = &self.webui_model {
+            s.webui_model = v.clone();
+        }
+        if let Some(v) = &self.webui_system_prompt {
+            s.webui_system_prompt = v.clone();
+        }
     }
 
     /// Ключи полей (имена в DTO), заданных через env — фронт делает их read-only.
@@ -372,6 +426,10 @@ impl EnvOverrides {
         add(self.esb_username.is_some(), "esbUsername");
         add(self.esb_password.is_some(), "esbPassword");
         add(self.esb_source_system_name.is_some(), "esbSourceSystemName");
+        add(self.webui_url.is_some(), "webuiUrl");
+        add(self.webui_token.is_some(), "webuiToken");
+        add(self.webui_model.is_some(), "webuiModel");
+        add(self.webui_system_prompt.is_some(), "webuiSystemPrompt");
         k
     }
 }
