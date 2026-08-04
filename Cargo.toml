@@ -37,3 +37,8 @@ diesel-async = { version = "0.9", features = ["postgres", "deadpool"] }
 serde_plain = "1"
 # Проверка совместимости версий плагинов с ядром (паспорт плагина).
 semver = "1"
+# Потоковая отдача файлов (порт BlobStore): продукт, отдающий файлы через
+# приложение, не должен держать в памяти столько, сколько весит файл.
+bytes = "1"
+futures-core = "0.3"
+futures-util = { version = "0.3", default-features = false }

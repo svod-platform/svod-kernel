@@ -15,6 +15,15 @@ use async_trait::async_trait;
 
 use crate::error::ApiResult;
 
+/// Поток содержимого объекта.
+///
+/// Нужен там, где подписанные ссылки не годятся: если продукт решил, что файлы
+/// отдаёт приложение (проверка прав, запись факта скачивания), то читать объект
+/// целиком в память — значит держать столько памяти, сколько весит файл, на
+/// каждого качающего. Поток снимает этот предел.
+pub type BlobStream =
+    std::pin::Pin<Box<dyn futures_core::Stream<Item = std::io::Result<bytes::Bytes>> + Send>>;
+
 /// Сведения об объекте хранилища.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BlobMeta {
@@ -39,6 +48,24 @@ pub trait BlobStore: Send + Sync {
 
     /// Прочитать объект целиком (для мелких; большие — через `presign_get`).
     async fn get_bytes(&self, key: &str) -> ApiResult<Option<Vec<u8>>>;
+
+    /// Читать объект потоком.
+    ///
+    /// Реализация по умолчанию читает целиком и отдаёт одним куском: так
+    /// существующие хранилища продолжают работать без правок, а вызывающий код
+    /// уже написан по-новому. Хранилищу, которое умеет отдавать по частям
+    /// (файловая система, S3), метод стоит переопределить — иначе выигрыша нет.
+    async fn get_stream(&self, key: &str) -> ApiResult<Option<(BlobMeta, BlobStream)>> {
+        let Some(meta) = self.head(key).await? else {
+            return Ok(None);
+        };
+        let Some(bytes) = self.get_bytes(key).await? else {
+            return Ok(None);
+        };
+        let chunk: std::io::Result<bytes::Bytes> = Ok(bytes::Bytes::from(bytes));
+        let stream = futures_util::stream::once(async move { chunk });
+        Ok(Some((meta, Box::pin(stream))))
+    }
 
     /// Сведения об объекте без чтения содержимого.
     async fn head(&self, key: &str) -> ApiResult<Option<BlobMeta>>;
