@@ -17,6 +17,11 @@ pub enum AppError {
     Forbidden,
     #[error("{0}")]
     BadRequest(String),
+    /// Неверный запрос с технической подробностью: понятная фраза человеку,
+    /// исходный текст — тому, кто пишет клиент. Так отвечают экстракторы
+    /// (см. `crate::extract`): их собственный отказ служебен и по-английски.
+    #[error("{0}")]
+    BadRequestWithDetails(String, Vec<String>),
     #[error("{0}")]
     Conflict(String),
     /// Ошибка обращения к внешнему сервису (например, SMTP).
@@ -65,6 +70,13 @@ impl IntoResponse for AppError {
                 ErrorBody {
                     error: msg,
                     details: None,
+                },
+            ),
+            AppError::BadRequestWithDetails(msg, details) => (
+                StatusCode::BAD_REQUEST,
+                ErrorBody {
+                    error: msg,
+                    details: Some(details),
                 },
             ),
             AppError::Conflict(msg) => (

@@ -20,6 +20,7 @@ pub mod directory;
 pub mod domain;
 pub mod error;
 pub mod events;
+pub mod extract;
 pub mod linkcheck;
 pub mod mailer;
 pub mod migrations;
