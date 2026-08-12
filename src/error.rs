@@ -30,6 +30,13 @@ pub enum AppError {
     /// Серверная валидация обязательных полей не пройдена.
     #[error("не заполнены обязательные поля")]
     Validation(Vec<String>),
+    /// Возможность в этой установке не настроена — например, поиск без
+    /// поискового движка. Это не поломка: система работает, просто часть её
+    /// выключена настройкой. Прежде такой отказ отдавали как внутреннюю
+    /// ошибку, и пользователь видел «Внутренняя ошибка сервера» там, где
+    /// правильный ответ — «поиск не настроен».
+    #[error("{0}")]
+    NotConfigured(String),
     #[error("внутренняя ошибка: {0}")]
     Internal(String),
 }
@@ -81,6 +88,13 @@ impl IntoResponse for AppError {
             ),
             AppError::Conflict(msg) => (
                 StatusCode::CONFLICT,
+                ErrorBody {
+                    error: msg,
+                    details: None,
+                },
+            ),
+            AppError::NotConfigured(msg) => (
+                StatusCode::SERVICE_UNAVAILABLE,
                 ErrorBody {
                     error: msg,
                     details: None,
