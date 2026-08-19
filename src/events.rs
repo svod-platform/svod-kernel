@@ -28,6 +28,12 @@ pub struct Event {
     /// Кому персональное уведомление — по логинам (владельцы объекта).
     #[serde(default)]
     pub audience_users: Vec<String>,
+    /// ЧТО именно произошло внутри объекта: сообщение форума, запись обсуждения.
+    /// `object_id` указывает на контейнер (канал, задачу), и по нему человек
+    /// попадал в конец переписки и искал нужное глазами. Якорь позволяет
+    /// привести его ровно туда, куда звали.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<Uuid>,
 }
 
 impl Event {
@@ -50,6 +56,7 @@ impl Event {
             occurred_at,
             audience_roles: vec![],
             audience_users: vec![],
+            anchor: None,
         }
     }
 
@@ -69,6 +76,7 @@ impl Event {
             occurred_at,
             audience_roles: vec![],
             audience_users: vec![],
+            anchor: None,
         }
     }
 }
