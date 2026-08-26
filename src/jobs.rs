@@ -27,9 +27,8 @@ use async_trait::async_trait;
 use crate::error::ApiResult;
 
 /// Что делать с заданием. Возвращает ошибку — значит будет повтор.
-pub type JobHandler = Arc<
-    dyn Fn(Vec<u8>) -> Pin<Box<dyn Future<Output = anyhow::Result<()>> + Send>> + Send + Sync,
->;
+pub type JobHandler =
+    Arc<dyn Fn(Vec<u8>) -> Pin<Box<dyn Future<Output = anyhow::Result<()>> + Send>> + Send + Sync>;
 
 #[async_trait]
 pub trait JobQueue: Send + Sync {
@@ -50,12 +49,8 @@ crate::port!(dyn JobQueue, "JobQueue");
 ///
 /// Запасной путь именно такой, а не «тихо потерять»: продукт без плагина
 /// очереди должен работать как раньше, а не хуже.
-pub async fn enqueue<F, Fut>(
-    platform: &crate::AppState,
-    kind: &str,
-    payload: Vec<u8>,
-    inline: F,
-) where
+pub async fn enqueue<F, Fut>(platform: &crate::AppState, kind: &str, payload: Vec<u8>, inline: F)
+where
     F: FnOnce() -> Fut,
     Fut: Future<Output = anyhow::Result<()>>,
 {

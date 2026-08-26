@@ -15,7 +15,6 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub mod blobs;
 pub mod cache;
-pub mod jobs;
 pub mod config;
 pub mod dictionaries;
 pub mod directory;
@@ -23,6 +22,7 @@ pub mod domain;
 pub mod error;
 pub mod events;
 pub mod extract;
+pub mod jobs;
 pub mod linkcheck;
 pub mod mailer;
 pub mod migrations;
