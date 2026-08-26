@@ -64,10 +64,37 @@ pub trait ApiTokenResolver: Send + Sync {
 
 crate::port!(dyn ApiTokenResolver, "ApiTokenResolver");
 
+/// Разбор Bearer-токена от внешнего провайдера входа (OIDC/Keycloak) в личность.
+///
+/// Зачем отдельный порт, а не расширение [`ApiTokenResolver`]. Это разные вещи
+/// по своей природе: API-токен выпускаем мы и храним у себя, его можно отозвать
+/// одной строкой в базе; токен OIDC выпускает чужой сервер, и проверяется он
+/// подписью, сроком и издателем. Смешивать их в одном резолвере значит
+/// однажды перепутать, кто кому доверяет.
+#[async_trait::async_trait]
+pub trait OidcTokenResolver: Send + Sync {
+    /// Проверить токен и вернуть личность. `None` — подпись не сошлась, срок
+    /// вышел, издатель чужой ЛИБО такого человека нет в наших учётках.
+    ///
+    /// Последнее — намеренно: провайдер может выдать токен кому угодно из
+    /// своего каталога, а у нас работают девять человек. Незнакомец с
+    /// технически валидным токеном должен остаться гостем.
+    async fn resolve(
+        &self,
+        bearer: &str,
+        model: Option<std::sync::Arc<crate::authz::RoleModel>>,
+    ) -> Option<AuthUser>;
+}
+
+crate::port!(dyn OidcTokenResolver, "OidcTokenResolver");
+
 /// Bearer-токен из заголовка `Authorization` (без префикса `Bearer `). None —
 /// заголовка нет или он не Bearer.
 fn bearer_token(headers: &axum::http::HeaderMap) -> Option<String> {
-    let raw = headers.get(axum::http::header::AUTHORIZATION)?.to_str().ok()?;
+    let raw = headers
+        .get(axum::http::header::AUTHORIZATION)?
+        .to_str()
+        .ok()?;
     raw.strip_prefix("Bearer ")
         .or_else(|| raw.strip_prefix("bearer "))
         .map(|t| t.trim().to_string())
@@ -104,6 +131,17 @@ where
             && let Some(tok) = bearer_token(&parts.headers)
             && tok.starts_with("mytask_")
             && let Some(resolver) = platform.get::<dyn ApiTokenResolver>()
+        {
+            user = resolver.resolve(&tok, model.clone()).await;
+        }
+        // 3) Токен не наш по виду — возможно, это Bearer от провайдера входа
+        //    (ChatGPT и прочие клиенты OAuth ходят именно так). Проверяет его
+        //    плагин входа: подпись по JWKS, издатель, срок, и обязательно —
+        //    что такой человек у нас есть.
+        if user.is_none()
+            && let Some(tok) = bearer_token(&parts.headers)
+            && !tok.starts_with("mytask_")
+            && let Some(resolver) = platform.get::<dyn OidcTokenResolver>()
         {
             user = resolver.resolve(&tok, model.clone()).await;
         }
