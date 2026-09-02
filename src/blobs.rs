@@ -13,7 +13,7 @@
 //! `None`, и вызывающий сам решит, отдавать ли файл через себя.
 use async_trait::async_trait;
 
-use crate::error::ApiResult;
+use crate::error::{ApiResult, AppError};
 
 /// Поток содержимого объекта.
 ///
@@ -35,8 +35,38 @@ pub struct BlobMeta {
     pub filename: Option<String>,
 }
 
+/// Запись в перечне объектов хранилища.
+///
+/// Отдельно от [`BlobMeta`]: там сведения для ОТДАЧИ файла (тип, имя), здесь —
+/// для УБОРКИ (сколько весит, когда положен). Смешивать их значило бы заставить
+/// перечень тянуть content-type каждого объекта, а в S3 это отдельный запрос
+/// на файл.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BlobEntry {
+    /// Ключ (путь) внутри хранилища.
+    pub key: String,
+    pub size: u64,
+    /// Когда объект положен. `None` — хранилище не сообщает времени.
+    pub modified: Option<chrono::DateTime<chrono::Utc>>,
+}
+
 #[async_trait]
 pub trait BlobStore: Send + Sync {
+    /// Перечислить объекты, чей ключ начинается с `prefix` (пустой — все).
+    ///
+    /// Нужен для уборки: файл, загруженный в описание задачи, живёт в
+    /// хранилище, а единственная ссылка на него — текст, куда её вставили. Не
+    /// сохранил текст — файл остался, и найти его без перечня нечем.
+    ///
+    /// По умолчанию — ОТКАЗ, а не пустой список. Пустой список неотличим от
+    /// «в хранилище ничего нет», и уборщик молча решил бы, что убирать нечего,
+    /// — худший исход для того, кто на него понадеялся.
+    async fn list(&self, _prefix: &str) -> ApiResult<Vec<BlobEntry>> {
+        Err(AppError::NotConfigured(
+            "хранилище не умеет перечислять объекты".into(),
+        ))
+    }
+
     /// Положить небольшой объект целиком.
     async fn put_bytes(
         &self,
@@ -91,3 +121,45 @@ pub trait BlobStore: Send + Sync {
 }
 
 crate::port!(dyn BlobStore, "BlobStore");
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Хранилище, не умеющее перечислять: реализует только обязательное.
+    struct Немое;
+
+    #[async_trait]
+    impl BlobStore for Немое {
+        async fn put_bytes(
+            &self,
+            _key: &str,
+            _content_type: &str,
+            _filename: Option<&str>,
+            _bytes: Vec<u8>,
+        ) -> ApiResult<BlobMeta> {
+            unreachable!("тест не кладёт файлов")
+        }
+        async fn get_bytes(&self, _key: &str) -> ApiResult<Option<Vec<u8>>> {
+            Ok(None)
+        }
+        async fn head(&self, _key: &str) -> ApiResult<Option<BlobMeta>> {
+            Ok(None)
+        }
+        async fn delete(&self, _key: &str) -> ApiResult<bool> {
+            Ok(false)
+        }
+    }
+
+    /// Умолчание обязано ОТКАЗАТЬ. Вернуть пустой список нельзя: он неотличим
+    /// от «в хранилище пусто», и уборщик решил бы, что сирот нет, — вместо
+    /// того чтобы сказать, что перечислять он не умеет.
+    #[tokio::test]
+    async fn перечень_по_умолчанию_отказывает_а_не_молчит() {
+        let ответ = Немое.list("").await;
+        assert!(
+            matches!(ответ, Err(AppError::NotConfigured(_))),
+            "умолчание вернуло не отказ: {ответ:?}"
+        );
+    }
+}
