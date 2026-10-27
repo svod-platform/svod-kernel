@@ -349,6 +349,7 @@ impl PluginRegistry {
                 doc.merge(part);
             }
         }
+        fill_response_descriptions(&mut doc);
         doc
     }
 
@@ -365,6 +366,54 @@ impl PluginRegistry {
     /// Вклад включённых плагинов в навигацию.
     pub fn nav(&self) -> Vec<NavContribution> {
         self.enabled().into_iter().flat_map(|p| p.nav()).collect()
+    }
+}
+
+/// utoipa 6 не выводит пустое описание ответа, а в OpenAPI 3.1 оно обязательно:
+/// без него спецификацию отвергают строгие валидаторы. Ответам без описания
+/// ставим смысл кода статуса.
+fn fill_response_descriptions(doc: &mut utoipa::openapi::OpenApi) {
+    for item in doc.paths.paths.values_mut() {
+        let ops = [
+            &mut item.get,
+            &mut item.put,
+            &mut item.post,
+            &mut item.delete,
+            &mut item.options,
+            &mut item.head,
+            &mut item.patch,
+            &mut item.trace,
+            &mut item.query,
+        ];
+        let ops = ops
+            .into_iter()
+            .flatten()
+            .chain(item.additional_operations.values_mut());
+        for op in ops {
+            for (code, r) in op.responses.responses.iter_mut() {
+                if let utoipa::openapi::RefOr::T(r) = r
+                    && r.description.is_empty()
+                {
+                    r.description = status_description(code).to_string();
+                }
+            }
+        }
+    }
+}
+
+fn status_description(code: &str) -> &'static str {
+    match code {
+        "200" => "Успешно",
+        "201" => "Создано",
+        "204" => "Выполнено, тела ответа нет",
+        "400" => "Некорректный запрос",
+        "401" => "Требуется вход",
+        "403" => "Недостаточно прав",
+        "404" => "Не найдено",
+        "409" => "Конфликт с текущим состоянием",
+        "422" => "Данные не прошли проверку",
+        "500" => "Внутренняя ошибка сервера",
+        _ => "Ответ",
     }
 }
 
@@ -401,7 +450,7 @@ mod tests {
             id,
             name: id,
             version: "0.1.0",
-            kernel: ">=0.1, <0.2",
+            kernel: ">=0.2, <0.3",
             deps,
             default_enabled,
             requires: &[],
@@ -429,7 +478,7 @@ mod tests {
                     id: "spy",
                     name: "spy",
                     version: "0.1.0",
-                    kernel: ">=0.1, <0.2",
+                    kernel: ">=0.2, <0.3",
                     deps: &[],
                     default_enabled: true,
                     requires: &[],
@@ -489,7 +538,7 @@ mod tests {
             id: "liar",
             name: "liar",
             version: "0.1.0",
-            kernel: ">=0.1, <0.2",
+            kernel: ">=0.2, <0.3",
             deps: &[],
             default_enabled: true,
             requires: &[],
@@ -535,7 +584,7 @@ mod tests {
             id: "c",
             name: "c",
             version: "0.1.0",
-            kernel: ">=0.1, <0.2",
+            kernel: ">=0.2, <0.3",
             deps: &[PluginDep {
                 id: "b",
                 version: ">=5.0, <6.0",
@@ -585,6 +634,37 @@ mod tests {
             true,
         ));
         assert_eq!(reg.enabled_ids(), vec!["a".to_string()]);
+    }
+
+    #[test]
+    fn ответ_без_описания_получает_его_по_коду_статуса() {
+        use utoipa::openapi::path::{HttpMethod, OperationBuilder, PathItem};
+        use utoipa::openapi::{OpenApiBuilder, PathsBuilder, RefOr, ResponseBuilder};
+        let op = OperationBuilder::new()
+            .response("404", ResponseBuilder::new().build())
+            .response(
+                "200",
+                ResponseBuilder::new()
+                    .description("Список объектов")
+                    .build(),
+            )
+            .build();
+        let mut doc = OpenApiBuilder::new()
+            .paths(PathsBuilder::new().path("/x", PathItem::new(HttpMethod::Get, op)))
+            .build();
+        super::fill_response_descriptions(&mut doc);
+        let r = &doc.paths.paths["/x"]
+            .get
+            .as_ref()
+            .unwrap()
+            .responses
+            .responses;
+        let d = |c: &str| match &r[c] {
+            RefOr::T(r) => r.description.clone(),
+            RefOr::Ref(_) => unreachable!(),
+        };
+        assert_eq!(d("404"), "Не найдено");
+        assert_eq!(d("200"), "Список объектов", "заданное описание не трогаем");
     }
 }
 
