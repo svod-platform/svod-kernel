@@ -50,15 +50,28 @@ pub async fn send(
 }
 
 /// Отправить письмо-карточку: HTML и текстовая версия того же содержания.
+/// Тема письма — заголовок карточки.
 pub async fn send_letter(
     p: &crate::AppState,
     settings: &Settings,
     to: &str,
     letter: &Letter,
 ) -> anyhow::Result<()> {
+    send_letter_as(p, settings, to, &letter.title, letter).await
+}
+
+/// То же, но со своей темой: когда в списке писем нужен контекст, который
+/// в самой карточке уже стоит строкой над заголовком.
+pub async fn send_letter_as(
+    p: &crate::AppState,
+    settings: &Settings,
+    to: &str,
+    subject: &str,
+    letter: &Letter,
+) -> anyhow::Result<()> {
     match p.get::<dyn Mailer>() {
         Some(m) => {
-            m.send_html(settings, to, &letter.title, &letter.text(), &letter.html())
+            m.send_html(settings, to, subject, &letter.text(), &letter.html())
                 .await
         }
         None => anyhow::bail!("канал почты не подключён (плагин email выключен)"),
@@ -151,6 +164,7 @@ impl Letter {
 <meta name=\"color-scheme\" content=\"light\"><meta name=\"supported-color-schemes\" content=\"light\">\
 <title>{title}</title></head>\
 <body style=\"margin:0;padding:0;background-color:{PAGE};\">\
+<div style=\"display:none;font-size:1px;line-height:1px;max-height:0;max-width:0;opacity:0;overflow:hidden;mso-hide:all;\">{preview}{filler}</div>\
 <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" bgcolor=\"{PAGE}\" style=\"background-color:{PAGE};\"><tr>\
 <td align=\"center\" style=\"padding:32px 12px;\">\
 <!--[if mso]><table role=\"presentation\" width=\"560\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\"><tr><td><![endif]-->\
@@ -159,6 +173,15 @@ impl Letter {
 <!--[if mso]></td></tr></table><![endif]-->\
 </td></tr></table></body></html>\n",
             title = e(&self.title),
+            // Строка предпросмотра в списке писем. Без неё клиент берёт начало
+            // карточки — название установки, одно и то же во всех письмах.
+            // Хвост из невидимых символов не даёт дотянуть туда текст карточки.
+            preview = e(if self.lead.is_empty() {
+                &self.title
+            } else {
+                &self.lead
+            }),
+            filler = "&#847;&zwnj;&nbsp;".repeat(60),
         )
     }
 }
@@ -212,6 +235,20 @@ mod tests {
         assert!(!h.contains("<a href"));
         assert!(!h.contains("border-top"));
         assert_eq!(l.text(), "«<b>X</b>» (SVC-1) опубликован\n\nРеестр");
+    }
+
+    #[test]
+    fn предпросмотр_показывает_суть_а_не_название_установки() {
+        let mut l = letter();
+        l.lead = "Автор действия: <Иванов>".into();
+        let h = l.html();
+        let pre = &h[h.find("mso-hide:all").unwrap()..];
+        assert!(pre.contains("\">Автор действия: &lt;Иванов&gt;&#847;"));
+        l.lead.clear();
+        assert!(
+            l.html()
+                .contains("\">«&lt;b&gt;X&lt;/b&gt;» (SVC-1) опубликован&#847;")
+        );
     }
 
     #[test]
