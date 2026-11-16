@@ -87,6 +87,10 @@ pub struct Settings {
     pub webui_model: String,
     /// Системный промпт (опционально).
     pub webui_system_prompt: String,
+    /// Логины, которым НЕ слать письма, адресованные роли целиком (всем
+    /// модераторам/администраторам: «новая версия на проверку» и подобное).
+    /// Письма, адресованные человеку лично (он автор), уходят как обычно.
+    pub notify_email_exclude: Vec<String>,
 }
 
 impl Default for Settings {
@@ -120,6 +124,7 @@ impl Default for Settings {
             webui_token: String::new(),
             webui_model: "gemma3:12b".into(),
             webui_system_prompt: String::new(),
+            notify_email_exclude: Vec::new(),
         }
     }
 }
@@ -214,6 +219,14 @@ impl Settings {
         if let Some(v) = m.get("webui_system_prompt") {
             s.webui_system_prompt = v.clone();
         }
+        if let Some(v) = m.get("notify_email_exclude") {
+            s.notify_email_exclude = v
+                .split(',')
+                .map(str::trim)
+                .filter(|x| !x.is_empty())
+                .map(str::to_string)
+                .collect();
+        }
         s
     }
 
@@ -259,6 +272,10 @@ impl Settings {
             (
                 "webui_system_prompt".into(),
                 self.webui_system_prompt.clone(),
+            ),
+            (
+                "notify_email_exclude".into(),
+                self.notify_email_exclude.join(","),
             ),
         ]
     }
@@ -431,5 +448,25 @@ impl EnvOverrides {
         add(self.webui_model.is_some(), "webuiModel");
         add(self.webui_system_prompt.is_some(), "webuiSystemPrompt");
         k
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn исключения_почты_переживают_сохранение() {
+        let s = Settings {
+            notify_email_exclude: vec!["salekh".into(), "ivanov".into()],
+            ..Default::default()
+        };
+        let m: HashMap<String, String> = s.to_pairs().into_iter().collect();
+        assert_eq!(m["notify_email_exclude"], "salekh,ivanov");
+        let back = Settings::from_map(&m);
+        assert_eq!(back.notify_email_exclude, vec!["salekh", "ivanov"]);
+        let mut m = m;
+        m.insert("notify_email_exclude".into(), " a , ,b ".into());
+        assert_eq!(Settings::from_map(&m).notify_email_exclude, vec!["a", "b"]);
     }
 }
