@@ -11,7 +11,7 @@
 //! механическим шагом, когда общее ядро (домен/шина/auth-сессия) переедет в
 //! `svod-kernel`. OpenAPI и миграции в этот заход остаются
 //! централизованными (агрегация из плагинов — следующий этап).
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use axum::Router;
 
@@ -107,23 +107,10 @@ pub trait Plugin: Send + Sync {
         Vec::new()
     }
 
-    /// Принести СВОИ реализации портов хранения.
-    ///
-    /// Раньше в оболочке продукта лежал один тип, реализующий порты всех
-    /// плагинов сразу (`FullStore`/`PgRepo`): чтобы добавить плагин со своими
-    /// таблицами, приходилось править чужой файл в хосте, а продукт тащил
-    /// строки и запросы даже тех плагинов, которые ему не нужны. Теперь хост
-    /// открывает базу и раздаёт ручку, а таблицы и запросы держит у себя тот,
-    /// чьи это данные.
-    ///
-    /// Вызывается ОДИН раз при старте, до `wire`. Асинхронный, потому что
-    /// плагин может здесь же наполнить пустое хранилище (демо-данные, стартовые
-    /// справочники) — это тоже его знание, а не хоста.
-    async fn provide_ports(
-        &self,
-        _storage: &crate::storage::Storage,
-        _platform: &mut crate::platform::Platform,
-    ) -> anyhow::Result<()> {
+    /// Подключить хранилища, выполнить их миграции и зарегистрировать порты.
+    /// Плагин с хранилищем хоста объявляет `HostStorage` в `requires`.
+    /// Хук вызывается один раз при старте до `wire`.
+    async fn provide_ports(&self, _platform: &mut crate::platform::Platform) -> anyhow::Result<()> {
         Ok(())
     }
 
@@ -145,7 +132,7 @@ pub trait Plugin: Send + Sync {
     /// Вызывается при старте и при каждом сохранении настроек в админке.
     fn configure(&self, _platform: &AppState, _settings: &crate::domain::settings::Settings) {}
 
-    /// Миграции своих таблиц. По умолчанию — нет.
+    /// SQL-миграции плагина для PostgreSQL, управляемого хостом.
     fn migrations(&self) -> &'static [crate::migrations::Migration] {
         &[]
     }
@@ -238,23 +225,17 @@ impl PluginRegistry {
         r
     }
 
-    /// Сверить зависимости включённых плагинов с реестром служб.
-    ///
-    /// Возвращает расхождения: плагин объявил `requires`, но такого порта никто
-    /// не предоставил. Хост обязан звать это ДО начала обслуживания.
+    /// Полная проверка состава и зарегистрированных служб.
     pub fn check_requirements(&self, platform: &crate::platform::Platform) -> Vec<String> {
-        let mut problems = Vec::new();
-        let enabled = self.enabled();
-        // Версии включённых плагинов — по ним проверяются межплагинные диапазоны.
-        let versions: Vec<(&str, &str)> = enabled
-            .iter()
-            .map(|p| {
-                let m = p.manifest();
-                (m.id, m.version)
-            })
-            .collect();
+        let mut problems = self.check_manifests();
+        problems.extend(self.check_ports(platform));
+        problems
+    }
 
-        for p in &enabled {
+    /// Сверить объявления включённых плагинов с реестром после регистрации служб.
+    pub fn check_ports(&self, platform: &crate::platform::Platform) -> Vec<String> {
+        let mut problems = Vec::new();
+        for p in self.enabled() {
             let m = p.manifest();
             for port in m.requires {
                 if !platform.has(port) {
@@ -275,9 +256,33 @@ impl PluginRegistry {
                     ));
                 }
             }
-            // Совместимость с ядром: плагины версионируются независимо, поэтому
-            // «собралось» ещё не значит «подходит» — при выносе плагинов в свои
-            // репозитории это единственная проверка, которая ловит рассинхрон.
+        }
+        problems
+    }
+
+    /// Проверить состав по манифестам до открытия хранилища и миграций.
+    pub fn check_manifests(&self) -> Vec<String> {
+        let mut problems = Vec::new();
+        let mut ids = HashSet::new();
+        for plugin in &self.plugins {
+            let id = plugin.manifest().id;
+            if !ids.insert(id) {
+                problems.push(format!("идентификатор плагина «{id}» повторяется"));
+            }
+        }
+
+        let enabled: Vec<_> = self.enabled().into_iter().map(|p| p.manifest()).collect();
+        let mut providers = HashMap::new();
+        for m in &enabled {
+            for &port in m.provides {
+                let first = *providers.entry(port).or_insert(m.id);
+                if first != m.id {
+                    problems.push(format!(
+                        "порт «{port}» объявлен плагинами «{first}» и «{}»",
+                        m.id
+                    ));
+                }
+            }
             match version_matches(crate::VERSION, m.kernel) {
                 Ok(true) => {}
                 Ok(false) => problems.push(format!(
@@ -290,16 +295,16 @@ impl PluginRegistry {
                 Err(e) => problems.push(format!("плагин «{}»: {e}", m.id)),
             }
             for dep in m.deps {
-                match versions.iter().find(|(id, _)| *id == dep.id) {
+                match enabled.iter().find(|p| p.id == dep.id) {
                     None => problems.push(format!(
                         "плагин «{}» требует плагин «{}», а тот выключен",
                         m.id, dep.id
                     )),
-                    Some((_, have)) => match version_matches(have, dep.version) {
+                    Some(provider) => match version_matches(provider.version, dep.version) {
                         Ok(true) => {}
                         Ok(false) => problems.push(format!(
                             "плагин «{}» требует «{}» {}, а включена {}",
-                            m.id, dep.id, dep.version, have
+                            m.id, dep.id, dep.version, provider.version
                         )),
                         Err(e) => problems.push(format!("плагин «{}»: {e}", m.id)),
                     },
@@ -316,11 +321,10 @@ impl PluginRegistry {
     /// принадлежит одному владельцу), повторная регистрация перетирает прежнюю.
     pub async fn provide_ports_all(
         &self,
-        storage: &crate::storage::Storage,
         platform: &mut crate::platform::Platform,
     ) -> anyhow::Result<()> {
         for p in self.enabled() {
-            p.provide_ports(storage, platform)
+            p.provide_ports(platform)
                 .await
                 .map_err(|e| anyhow::anyhow!("плагин «{}»: {e}", p.manifest().id))?;
         }
@@ -450,7 +454,7 @@ mod tests {
             id,
             name: id,
             version: "0.1.0",
-            kernel: ">=0.2, <0.3",
+            kernel: crate::VERSION,
             deps,
             default_enabled,
             requires: &[],
@@ -478,7 +482,7 @@ mod tests {
                     id: "spy",
                     name: "spy",
                     version: "0.1.0",
-                    kernel: ">=0.2, <0.3",
+                    kernel: crate::VERSION,
                     deps: &[],
                     default_enabled: true,
                     requires: &[],
@@ -491,7 +495,6 @@ mod tests {
             }
             async fn provide_ports(
                 &self,
-                _s: &crate::storage::Storage,
                 _p: &mut crate::platform::Platform,
             ) -> anyhow::Result<()> {
                 self.0.lock().unwrap().push("provide_ports");
@@ -510,10 +513,7 @@ mod tests {
         reg.register(Box::new(Spy(log.clone())));
 
         let mut platform = crate::platform::Platform::new();
-        let storage = crate::storage::Storage::Memory { seed_demo: false };
-        reg.provide_ports_all(&storage, &mut platform)
-            .await
-            .unwrap();
+        reg.provide_ports_all(&mut platform).await.unwrap();
         assert!(
             reg.check_requirements(&platform).is_empty(),
             "манифест проверяется между регистрацией портов и подключением швов"
@@ -538,7 +538,7 @@ mod tests {
             id: "liar",
             name: "liar",
             version: "0.1.0",
-            kernel: ">=0.2, <0.3",
+            kernel: crate::VERSION,
             deps: &[],
             default_enabled: true,
             requires: &[],
@@ -584,7 +584,7 @@ mod tests {
             id: "c",
             name: "c",
             version: "0.1.0",
-            kernel: ">=0.2, <0.3",
+            kernel: crate::VERSION,
             deps: &[PluginDep {
                 id: "b",
                 version: ">=5.0, <6.0",
@@ -601,6 +601,45 @@ mod tests {
             "несовместимость с плагином — одна претензия"
         );
         assert!(problems[0].contains("а включена 0.1.0"), "{}", problems[0]);
+    }
+
+    #[test]
+    fn duplicate_plugin_id_is_rejected_even_if_disabled() {
+        let mut reg = PluginRegistry::new(["duplicate".to_string()]);
+        reg.register(plug("duplicate", &[], true));
+        reg.register(plug("duplicate", &[], true));
+
+        let problems = reg.check_requirements(&crate::platform::Platform::new());
+        assert_eq!(problems, ["идентификатор плагина «duplicate» повторяется"]);
+    }
+
+    #[test]
+    fn only_active_plugins_can_conflict_as_port_providers() {
+        struct Store;
+        crate::port!(Store, "ExampleStore");
+        let mut platform = crate::platform::Platform::new();
+        platform.provide(std::sync::Arc::new(Store));
+
+        for disabled in [vec![], vec!["s3".to_string()]] {
+            let expects_conflict = disabled.is_empty();
+            let mut reg = PluginRegistry::new(disabled);
+            for id in ["files", "s3"] {
+                reg.register(Box::new(Dummy(PluginManifest {
+                    provides: &["ExampleStore"],
+                    ..plug(id, &[], true).manifest()
+                })));
+            }
+
+            let problems = reg.check_requirements(&platform);
+            if expects_conflict {
+                assert_eq!(
+                    problems,
+                    ["порт «ExampleStore» объявлен плагинами «files» и «s3»"]
+                );
+            } else {
+                assert!(problems.is_empty(), "{problems:?}");
+            }
+        }
     }
 
     #[test]

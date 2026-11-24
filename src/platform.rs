@@ -10,7 +10,10 @@
 //! и строковым именем порта из манифеста.
 use std::any::{Any, TypeId};
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::sync::Arc;
+
+type Services = HashMap<TypeId, Box<dyn Any + Send + Sync>>;
 
 /// Реестр служб: реализации портов, зарегистрированные хостом при старте.
 ///
@@ -20,8 +23,16 @@ use std::sync::Arc;
 /// проверяет их на старте.
 #[derive(Default)]
 pub struct Platform {
-    services: HashMap<TypeId, Box<dyn Any + Send + Sync>>,
+    services: Services,
+    named_services: HashMap<String, Services>,
     provided: Vec<&'static str>,
+    readiness_probes: Vec<Arc<dyn ReadinessProbe>>,
+}
+
+/// Проверка обязательной зависимости. Хост ограничивает время ожидания.
+#[async_trait::async_trait]
+pub trait ReadinessProbe: Send + Sync {
+    async fn is_ready(&self) -> bool;
 }
 
 /// Порт платформы: тип службы и её имя — ОДНО объявление.
@@ -51,6 +62,14 @@ impl Platform {
         Self::default()
     }
 
+    pub fn add_readiness_probe(&mut self, probe: Arc<dyn ReadinessProbe>) {
+        self.readiness_probes.push(probe);
+    }
+
+    pub fn readiness_probes(&self) -> &[Arc<dyn ReadinessProbe>] {
+        &self.readiness_probes
+    }
+
     /// Зарегистрировать реализацию порта. Имя берётся у типа (`Port::NAME`).
     pub fn provide<T: ?Sized + Port>(&mut self, svc: Arc<T>) -> &mut Self {
         self.services.insert(TypeId::of::<T>(), Box::new(svc));
@@ -64,6 +83,56 @@ impl Platform {
             .get(&TypeId::of::<T>())
             .and_then(|b| b.downcast_ref::<Arc<T>>())
             .cloned()
+    }
+
+    /// Зарегистрировать именованную реализацию. Имя должно оставаться
+    /// стабильным, если оно уже записано в ссылках на данные.
+    pub fn provide_named<T: ?Sized + Port>(
+        &mut self,
+        name: impl Into<String>,
+        svc: Arc<T>,
+    ) -> anyhow::Result<()> {
+        let name = name.into();
+        anyhow::ensure!(
+            !name.trim().is_empty(),
+            "имя реализации порта «{}» пустое",
+            T::NAME
+        );
+        match self
+            .named_services
+            .entry(name.clone())
+            .or_default()
+            .entry(TypeId::of::<T>())
+        {
+            Entry::Vacant(entry) => {
+                entry.insert(Box::new(svc));
+                Ok(())
+            }
+            Entry::Occupied(_) => anyhow::bail!(
+                "реализация «{name}» порта «{}» уже зарегистрирована",
+                T::NAME
+            ),
+        }
+    }
+
+    /// Получить конкретную реализацию по имени из сохранённой ссылки.
+    pub fn get_named<T: ?Sized + Port>(&self, name: &str) -> Option<Arc<T>> {
+        self.named_services
+            .get(name)?
+            .get(&TypeId::of::<T>())?
+            .downcast_ref::<Arc<T>>()
+            .cloned()
+    }
+
+    /// Выбрать реализацию для новой записи в порядке предпочтения.
+    /// Возвращает имя для сохранения вместе с ключом записи.
+    pub fn select_named<'a, T: ?Sized + Port>(
+        &self,
+        candidates: &[&'a str],
+    ) -> Option<(&'a str, Arc<T>)> {
+        candidates
+            .iter()
+            .find_map(|&name| self.get_named::<T>(name).map(|svc| (name, svc)))
     }
 
     /// Реализация порта; паника с внятным текстом, если её нет.
@@ -106,7 +175,7 @@ pub struct Install {
     pub prod_mode: bool,
     /// Демонстрационная установка — наполнять ли стартовыми данными.
     pub demo_data: bool,
-    /// Данные лежат в общей базе (а не в памяти процесса).
+    /// Хост предоставил общий пул PostgreSQL.
     pub database: bool,
     /// CORS ограничен явным списком origin'ов.
     pub cors_locked: bool,
@@ -183,6 +252,35 @@ mod tests {
         let p = Platform::new();
         assert!(p.get::<dyn Greeter>().is_none());
         assert!(!p.has("Greeter"));
+    }
+
+    #[test]
+    fn named_choice_keeps_identity_after_preference_changes() {
+        struct En;
+        impl Greeter for En {
+            fn hi(&self) -> &'static str {
+                "hello"
+            }
+        }
+
+        let mut p = Platform::new();
+        p.provide_named::<dyn Greeter>("ru", Arc::new(Ru)).unwrap();
+        p.provide_named::<dyn Greeter>("en", Arc::new(En)).unwrap();
+        assert!(p.get::<dyn Greeter>().is_none());
+        assert!(!p.has("Greeter"));
+        assert!(p.get_named::<dyn Greeter>("missing").is_none());
+        assert!(p.provide_named::<dyn Greeter>("ru", Arc::new(En)).is_err());
+
+        let (saved_name, first) = p
+            .select_named::<dyn Greeter>(&["missing", "ru", "en"])
+            .unwrap();
+        assert_eq!((saved_name, first.hi()), ("ru", "привет"));
+        let (new_name, new) = p.select_named::<dyn Greeter>(&["en", "ru"]).unwrap();
+        assert_eq!((new_name, new.hi()), ("en", "hello"));
+        assert_eq!(
+            p.get_named::<dyn Greeter>(saved_name).unwrap().hi(),
+            "привет"
+        );
     }
 }
 
