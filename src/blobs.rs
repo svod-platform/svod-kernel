@@ -122,6 +122,22 @@ pub trait BlobStore: Send + Sync {
 
 crate::port!(dyn BlobStore, "BlobStore");
 
+/// Без явного имени реализация также обслуживает потребителей порта по умолчанию.
+pub fn provide_backend(
+    platform: &mut crate::platform::Platform,
+    name: Option<String>,
+    default_name: &'static str,
+    store: std::sync::Arc<dyn BlobStore>,
+) -> anyhow::Result<()> {
+    if let Some(name) = name {
+        platform.provide_named::<dyn BlobStore>(name, store)
+    } else {
+        platform.provide_named::<dyn BlobStore>(default_name, store.clone())?;
+        platform.provide::<dyn BlobStore>(store);
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

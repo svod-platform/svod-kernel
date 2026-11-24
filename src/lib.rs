@@ -23,6 +23,7 @@ pub mod error;
 pub mod events;
 pub mod extract;
 pub mod jobs;
+pub mod key_value;
 pub mod linkcheck;
 pub mod mailer;
 pub mod migrations;

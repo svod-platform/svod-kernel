@@ -21,6 +21,15 @@ use crate::error::AppError;
 /// Пул соединений Postgres (общий на все плагины: одна база — один пул).
 pub type PgPool = Pool<AsyncPgConnection>;
 
+/// Кто подключает хранилища и применяет их миграции.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StorageMode {
+    /// Хост предоставляет общий PostgreSQL или память для разработки.
+    HostManaged,
+    /// Каждый плагин подключает свои хранилища и готовит их в своём формате.
+    PluginManaged,
+}
+
 /// Где живут данные этого запуска.
 ///
 /// Выбор делает хост по конфигурации; плагин лишь отвечает, чем закрыть свои
@@ -33,6 +42,8 @@ pub enum Storage {
     /// демо-данными: что считать демо-данными, знает сам плагин.
     Memory { seed_demo: bool },
 }
+
+crate::port!(Storage, "HostStorage");
 
 impl Storage {
     /// Пул, если хранилище реляционное.

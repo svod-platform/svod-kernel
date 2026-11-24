@@ -12,6 +12,7 @@
 use crate::authz::RoleModel;
 use crate::domain::schema::ObjectSchema;
 use crate::plugin::Plugin;
+use crate::storage::StorageMode;
 
 pub trait Product: Send + Sync {
     /// Стабильный идентификатор (значение переменной `PRODUCT`).
@@ -28,6 +29,9 @@ pub trait Product: Send + Sync {
     /// В реестре ИИ их пять; в Репозитории роли говорят ещё и о том, КТО
     /// человек (сотрудник, студент, внешний) — ядро состав не перечисляет.
     fn role_model(&self) -> RoleModel;
+
+    /// Как сборка подключает и готовит хранилища.
+    fn storage_mode(&self) -> StorageMode;
 
     /// Состав плагинов: и общие блоки платформы, и свой домен.
     fn plugins(&self) -> Vec<Box<dyn Plugin>>;
