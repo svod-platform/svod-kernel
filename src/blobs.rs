@@ -47,7 +47,7 @@ pub struct BlobEntry {
     pub key: String,
     pub size: u64,
     /// Когда объект положен. `None` — хранилище не сообщает времени.
-    pub modified: Option<chrono::DateTime<chrono::Utc>>,
+    pub modified: Option<jiff::Timestamp>,
 }
 
 #[async_trait]
