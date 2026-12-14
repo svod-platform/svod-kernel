@@ -456,7 +456,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn исключения_почты_переживают_сохранение() {
+    fn email_exclusions_survive_settings_round_trip() {
         let s = Settings {
             notify_email_exclude: vec!["salekh".into(), "ivanov".into()],
             ..Default::default()

@@ -61,7 +61,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn localtime_сохраняет_дату_и_год_около_полуночи() -> anyhow::Result<()> {
+    fn localtime_preserves_date_and_year_across_midnight() -> anyhow::Result<()> {
         let path = std::env::temp_dir().join(format!("svod-tz-{}", uuid::Uuid::new_v4()));
         // TZif v1: одна зона UTC+3 без переходов.
         let mut tzif = [0; 54];
@@ -86,7 +86,7 @@ mod tests {
     }
 
     #[test]
-    fn метка_сохраняет_точность_и_локальную_дату() -> anyhow::Result<()> {
+    fn timestamp_preserves_precision_and_local_date() -> anyhow::Result<()> {
         for fraction in ["", ".120", ".123450", ".123456780"] {
             let input = format!("2024-02-29T23:15:00{fraction}+00:00");
             let ts = input.parse()?;

@@ -219,7 +219,7 @@ mod tests {
     }
 
     #[test]
-    fn пользовательский_текст_не_становится_разметкой() {
+    fn user_text_is_escaped_in_html() {
         let h = letter().html();
         assert!(h.contains("«&lt;b&gt;X&lt;/b&gt;» (SVC-1) опубликован"));
         assert!(!h.contains("<b>X</b>"));
@@ -227,7 +227,7 @@ mod tests {
     }
 
     #[test]
-    fn пустые_части_не_выводятся() {
+    fn empty_sections_are_omitted() {
         let mut l = letter();
         l.action = None;
         l.footnote.clear();
@@ -238,7 +238,7 @@ mod tests {
     }
 
     #[test]
-    fn предпросмотр_показывает_суть_а_не_название_установки() {
+    fn preview_shows_message_instead_of_instance_name() {
         let mut l = letter();
         l.lead = "Автор действия: <Иванов>".into();
         let h = l.html();
@@ -254,7 +254,7 @@ mod tests {
     }
 
     #[test]
-    fn текстовая_версия_несёт_ссылку() {
+    fn plain_text_version_includes_link() {
         assert!(
             letter()
                 .text()

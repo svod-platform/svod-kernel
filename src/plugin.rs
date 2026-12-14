@@ -680,7 +680,7 @@ mod tests {
     }
 
     #[test]
-    fn ответ_без_описания_получает_его_по_коду_статуса() {
+    fn missing_response_description_defaults_to_status_text() {
         use utoipa::openapi::path::{HttpMethod, OperationBuilder, PathItem};
         use utoipa::openapi::{OpenApiBuilder, PathsBuilder, RefOr, ResponseBuilder};
         let op = OperationBuilder::new()

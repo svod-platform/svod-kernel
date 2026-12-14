@@ -143,10 +143,10 @@ mod tests {
     use super::*;
 
     /// Хранилище, не умеющее перечислять: реализует только обязательное.
-    struct Немое;
+    struct StoreWithoutListing;
 
     #[async_trait]
-    impl BlobStore for Немое {
+    impl BlobStore for StoreWithoutListing {
         async fn put_bytes(
             &self,
             _key: &str,
@@ -171,8 +171,8 @@ mod tests {
     /// от «в хранилище пусто», и уборщик решил бы, что сирот нет, — вместо
     /// того чтобы сказать, что перечислять он не умеет.
     #[tokio::test]
-    async fn перечень_по_умолчанию_отказывает_а_не_молчит() {
-        let ответ = Немое.list("").await;
+    async fn default_listing_returns_not_configured_instead_of_empty_results() {
+        let ответ = StoreWithoutListing.list("").await;
         assert!(
             matches!(ответ, Err(AppError::NotConfigured(_))),
             "умолчание вернуло не отказ: {ответ:?}"
