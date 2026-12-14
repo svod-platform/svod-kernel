@@ -132,6 +132,8 @@ crate::port!(dyn SearchIndex, "SearchIndex");
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::storage::internal;
+    use anyhow::Context;
     use std::sync::RwLock;
 
     /// Простейший индекс в памяти: он не про производительность, а про то,
@@ -143,7 +145,7 @@ mod tests {
     #[async_trait]
     impl SearchIndex for MemIndex {
         async fn index(&self, docs: Vec<SearchDoc>) -> ApiResult<()> {
-            let mut g = self.0.write().unwrap();
+            let mut g = self.0.write().map_err(internal)?;
             for d in docs {
                 g.retain(|x| !(x.kind == d.kind && x.id == d.id)); // upsert
                 g.push(d);
@@ -154,18 +156,18 @@ mod tests {
         async fn remove(&self, kind: &str, id: &str) -> ApiResult<()> {
             self.0
                 .write()
-                .unwrap()
+                .map_err(internal)?
                 .retain(|x| !(x.kind == kind && x.id == id));
             Ok(())
         }
 
         async fn clear(&self, kind: &str) -> ApiResult<()> {
-            self.0.write().unwrap().retain(|x| x.kind != kind);
+            self.0.write().map_err(internal)?.retain(|x| x.kind != kind);
             Ok(())
         }
 
         async fn search(&self, q: &SearchQuery) -> ApiResult<SearchResults> {
-            let g = self.0.read().unwrap();
+            let g = self.0.read().map_err(internal)?;
             let mut hits: Vec<&SearchDoc> = g.iter().filter(|d| matches(d, q)).collect();
             if let Some(sort) = &q.sort {
                 hits.sort_by(|a, b| {
@@ -200,7 +202,7 @@ mod tests {
             q: &SearchQuery,
             fields: &[String],
         ) -> ApiResult<BTreeMap<String, Vec<FacetValue>>> {
-            let g = self.0.read().unwrap();
+            let g = self.0.read().map_err(internal)?;
             let mut out: BTreeMap<String, BTreeMap<String, usize>> = BTreeMap::new();
             for d in g.iter().filter(|d| matches(d, q)) {
                 for f in fields {
@@ -271,7 +273,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn multi_valued_attributes_and_filter_semantics() {
+    async fn multi_valued_attributes_and_filter_semantics() -> ApiResult<()> {
         let idx = MemIndex::default();
         idx.index(vec![
             doc(
@@ -288,22 +290,17 @@ mod tests {
                 &[("keyword", &["образование"]), ("acl", &["role:moderator"])],
             ),
         ])
-        .await
-        .unwrap();
+        .await?;
 
         // У исследования НЕСКОЛЬКО ключевых слов — каждое ищется.
-        let r = idx
-            .search(&query(&[("keyword", &["миграция"])]))
-            .await
-            .unwrap();
+        let r = idx.search(&query(&[("keyword", &["миграция"])])).await?;
         assert_eq!(r.total, 1, "документ находится по второму ключевому слову");
         assert_eq!(r.hits[0].id, "1");
 
         // Внутри ключа — ИЛИ.
         let r = idx
             .search(&query(&[("keyword", &["миграция", "образование"])]))
-            .await
-            .unwrap();
+            .await?;
         assert_eq!(r.total, 2, "любое из значений ключа подходит");
 
         // Между ключами — И: доступ отсекает в ЗАПРОСЕ, а не после выдачи.
@@ -312,44 +309,44 @@ mod tests {
                 ("keyword", &["миграция", "образование"]),
                 ("acl", &["public"]),
             ]))
-            .await
-            .unwrap();
+            .await?;
         assert_eq!(r.total, 1, "гость видит только публичное");
         assert_eq!(r.hits[0].id, "1");
+        Ok(())
     }
 
     #[tokio::test]
-    async fn facets_count_values_under_same_conditions() {
+    async fn facets_count_values_under_same_conditions() -> anyhow::Result<()> {
         let idx = MemIndex::default();
         idx.index(vec![
             doc("1", "А", &[("data_type", &["survey"])]),
             doc("2", "Б", &[("data_type", &["survey"])]),
             doc("3", "В", &[("data_type", &["register"])]),
         ])
-        .await
-        .unwrap();
+        .await?;
 
-        let f = idx
-            .facets(&query(&[]), &["data_type".to_string()])
-            .await
-            .unwrap();
+        let f = idx.facets(&query(&[]), &["data_type".to_string()]).await?;
         let vals = &f["data_type"];
         assert_eq!(vals.len(), 2, "два разных значения атрибута");
-        let survey = vals.iter().find(|v| v.value == "survey").unwrap();
+        let survey = vals
+            .iter()
+            .find(|v| v.value == "survey")
+            .context("нет значения фильтра «survey»")?;
         assert_eq!(survey.count, 2, "счётчик у значения фильтра");
+        Ok(())
     }
 
     #[tokio::test]
-    async fn clear_removes_whole_kind_for_reindex() {
+    async fn clear_removes_whole_kind_for_reindex() -> ApiResult<()> {
         let idx = MemIndex::default();
         idx.index(vec![doc("1", "А", &[]), doc("2", "Б", &[])])
-            .await
-            .unwrap();
-        idx.clear("study").await.unwrap();
+            .await?;
+        idx.clear("study").await?;
         assert_eq!(
-            idx.search(&query(&[])).await.unwrap().total,
+            idx.search(&query(&[])).await?.total,
             0,
             "переиндексация начинается с чистого вида"
         );
+        Ok(())
     }
 }

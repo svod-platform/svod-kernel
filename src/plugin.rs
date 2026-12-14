@@ -470,7 +470,7 @@ mod tests {
     /// плагин, обратившийся к чужому порту слишком рано, получил бы не ошибку, а
     /// панику при старте или значение по умолчанию.
     #[tokio::test]
-    async fn lifecycle_phases_run_in_order() {
+    async fn lifecycle_phases_run_in_order() -> anyhow::Result<()> {
         use std::sync::{Arc, Mutex};
 
         struct Spy(Arc<Mutex<Vec<&'static str>>>);
@@ -497,14 +497,17 @@ mod tests {
                 &self,
                 _p: &mut crate::platform::Platform,
             ) -> anyhow::Result<()> {
-                self.0.lock().unwrap().push("provide_ports");
+                self.0
+                    .lock()
+                    .map_err(|e| anyhow::anyhow!("{e}"))?
+                    .push("provide_ports");
                 Ok(())
             }
             fn wire(&self, _p: &AppState) {
-                self.0.lock().unwrap().push("wire");
+                assert!(self.0.lock().map(|mut log| log.push("wire")).is_ok());
             }
             fn configure(&self, _p: &AppState, _s: &crate::domain::settings::Settings) {
-                self.0.lock().unwrap().push("configure");
+                assert!(self.0.lock().map(|mut log| log.push("configure")).is_ok());
             }
         }
 
@@ -513,7 +516,7 @@ mod tests {
         reg.register(Box::new(Spy(log.clone())));
 
         let mut platform = crate::platform::Platform::new();
-        reg.provide_ports_all(&mut platform).await.unwrap();
+        reg.provide_ports_all(&mut platform).await?;
         assert!(
             reg.check_requirements(&platform).is_empty(),
             "манифест проверяется между регистрацией портов и подключением швов"
@@ -523,10 +526,11 @@ mod tests {
         reg.configure_all(&state, &crate::domain::settings::Settings::default());
 
         assert_eq!(
-            *log.lock().unwrap(),
+            *log.lock().map_err(|e| anyhow::anyhow!("{e}"))?,
             ["provide_ports", "wire", "configure"],
             "фазы идут в объявленном порядке"
         );
+        Ok(())
     }
 
     /// Манифест не должен обещать того, чего нет: `provides` сверяется с реестром.
@@ -692,18 +696,19 @@ mod tests {
             .paths(PathsBuilder::new().path("/x", PathItem::new(HttpMethod::Get, op)))
             .build();
         super::fill_response_descriptions(&mut doc);
-        let r = &doc.paths.paths["/x"]
-            .get
-            .as_ref()
-            .unwrap()
-            .responses
-            .responses;
-        let d = |c: &str| match &r[c] {
-            RefOr::T(r) => r.description.clone(),
-            RefOr::Ref(_) => unreachable!(),
+        let d = |c: &str| {
+            let op = doc.paths.paths.get("/x")?.get.as_ref()?;
+            match op.responses.responses.get(c)? {
+                RefOr::T(r) => Some(r.description.as_str()),
+                RefOr::Ref(_) => None,
+            }
         };
-        assert_eq!(d("404"), "Не найдено");
-        assert_eq!(d("200"), "Список объектов", "заданное описание не трогаем");
+        assert_eq!(d("404"), Some("Не найдено"));
+        assert_eq!(
+            d("200"),
+            Some("Список объектов"),
+            "заданное описание не трогаем"
+        );
     }
 }
 

@@ -242,8 +242,10 @@ mod tests {
         let mut l = letter();
         l.lead = "Автор действия: <Иванов>".into();
         let h = l.html();
-        let pre = &h[h.find("mso-hide:all").unwrap()..];
-        assert!(pre.contains("\">Автор действия: &lt;Иванов&gt;&#847;"));
+        assert!(
+            h.split_once("mso-hide:all")
+                .is_some_and(|(_, pre)| pre.contains("\">Автор действия: &lt;Иванов&gt;&#847;"))
+        );
         l.lead.clear();
         assert!(
             l.html()

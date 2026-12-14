@@ -13,6 +13,8 @@ use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::sync::Arc;
 
+use crate::authorship::Authorship;
+
 type Services = HashMap<TypeId, Box<dyn Any + Send + Sync>>;
 
 /// Реестр служб: реализации портов, зарегистрированные хостом при старте.
@@ -25,6 +27,7 @@ type Services = HashMap<TypeId, Box<dyn Any + Send + Sync>>;
 pub struct Platform {
     services: Services,
     named_services: HashMap<String, Services>,
+    authorship: Vec<Arc<dyn Authorship>>,
     provided: Vec<&'static str>,
     readiness_probes: Vec<Arc<dyn ReadinessProbe>>,
 }
@@ -72,6 +75,7 @@ impl Platform {
 
     /// Зарегистрировать реализацию порта. Имя берётся у типа (`Port::NAME`).
     pub fn provide<T: ?Sized + Port>(&mut self, svc: Arc<T>) -> &mut Self {
+        Self::record_authorship(&mut self.authorship, &svc);
         self.services.insert(TypeId::of::<T>(), Box::new(svc));
         self.provided.push(T::NAME);
         self
@@ -105,6 +109,7 @@ impl Platform {
             .entry(TypeId::of::<T>())
         {
             Entry::Vacant(entry) => {
+                Self::record_authorship(&mut self.authorship, &svc);
                 entry.insert(Box::new(svc));
                 Ok(())
             }
@@ -113,6 +118,16 @@ impl Platform {
                 T::NAME
             ),
         }
+    }
+
+    fn record_authorship<T: ?Sized + Port>(providers: &mut Vec<Arc<dyn Authorship>>, svc: &Arc<T>) {
+        if let Some(svc) = (svc as &dyn Any).downcast_ref::<Arc<dyn Authorship>>() {
+            providers.push(Arc::clone(svc));
+        }
+    }
+
+    pub(crate) fn authorship_providers(&self) -> &[Arc<dyn Authorship>] {
+        &self.authorship
     }
 
     /// Получить конкретную реализацию по имени из сохранённой ссылки.
@@ -248,6 +263,16 @@ mod tests {
     }
 
     #[test]
+    fn replacing_an_ordinary_port_drops_the_old_provider() {
+        let mut p = Platform::new();
+        let first: Arc<dyn Greeter> = Arc::new(Ru);
+        let old = Arc::downgrade(&first);
+        p.provide(first);
+        p.provide::<dyn Greeter>(Arc::new(Ru));
+        assert!(old.upgrade().is_none());
+    }
+
+    #[test]
     fn missing_port_is_absent() {
         let p = Platform::new();
         assert!(p.get::<dyn Greeter>().is_none());
@@ -255,7 +280,7 @@ mod tests {
     }
 
     #[test]
-    fn named_choice_keeps_identity_after_preference_changes() {
+    fn named_choice_keeps_identity_after_preference_changes() -> anyhow::Result<()> {
         struct En;
         impl Greeter for En {
             fn hi(&self) -> &'static str {
@@ -264,8 +289,8 @@ mod tests {
         }
 
         let mut p = Platform::new();
-        p.provide_named::<dyn Greeter>("ru", Arc::new(Ru)).unwrap();
-        p.provide_named::<dyn Greeter>("en", Arc::new(En)).unwrap();
+        p.provide_named::<dyn Greeter>("ru", Arc::new(Ru))?;
+        p.provide_named::<dyn Greeter>("en", Arc::new(En))?;
         assert!(p.get::<dyn Greeter>().is_none());
         assert!(!p.has("Greeter"));
         assert!(p.get_named::<dyn Greeter>("missing").is_none());
@@ -273,14 +298,17 @@ mod tests {
 
         let (saved_name, first) = p
             .select_named::<dyn Greeter>(&["missing", "ru", "en"])
-            .unwrap();
+            .ok_or_else(|| anyhow::anyhow!("no Russian greeter"))?;
         assert_eq!((saved_name, first.hi()), ("ru", "привет"));
-        let (new_name, new) = p.select_named::<dyn Greeter>(&["en", "ru"]).unwrap();
+        let (new_name, new) = p
+            .select_named::<dyn Greeter>(&["en", "ru"])
+            .ok_or_else(|| anyhow::anyhow!("no English greeter"))?;
         assert_eq!((new_name, new.hi()), ("en", "hello"));
         assert_eq!(
-            p.get_named::<dyn Greeter>(saved_name).unwrap().hi(),
-            "привет"
+            p.get_named::<dyn Greeter>(saved_name).map(|g| g.hi()),
+            Some("привет")
         );
+        Ok(())
     }
 }
 

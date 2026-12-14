@@ -6,9 +6,9 @@
 //! сущность, а не роль.
 //!
 //! Теперь ядро знает только МЕХАНИЗМ: роль — строковый идентификатор, у роли есть
-//! набор ВОЗМОЖНОСТЕЙ (строк) и уровень допуска. Состав ролей объявляет проект
-//! ([`set_model`] при старте), а плагины спрашивают не «ты админ?», а «тебе можно
-//! модерировать?» — и не знают, какие роли существуют.
+//! набор возможностей и уровень допуска. Проект задаёт роли в
+//! [`Product::role_model`](crate::product::Product::role_model). Плагины
+//! проверяют возможности через [`AuthUser::can`](crate::domain::access::AuthUser::can).
 
 /// Возможности, общие для любого проекта платформы.
 pub mod caps {
@@ -44,9 +44,7 @@ impl RoleModel {
     pub fn role(&self, id: &str) -> Option<&RoleDef> {
         self.roles.iter().find(|r| r.id == id)
     }
-}
 
-impl RoleModel {
     /// Разрешена ли роли эта возможность.
     pub fn has_cap(&self, role_id: &str, cap: &str) -> bool {
         self.role(role_id).is_some_and(|r| r.caps.contains(&cap))

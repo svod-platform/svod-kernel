@@ -90,14 +90,14 @@ crate::port!(dyn OidcTokenResolver, "OidcTokenResolver");
 
 /// Bearer-токен из заголовка `Authorization` (без префикса `Bearer `). None —
 /// заголовка нет или он не Bearer.
-fn bearer_token(headers: &axum::http::HeaderMap) -> Option<String> {
+pub fn bearer_token(headers: &axum::http::HeaderMap) -> Option<&str> {
     let raw = headers
         .get(axum::http::header::AUTHORIZATION)?
         .to_str()
         .ok()?;
     raw.strip_prefix("Bearer ")
         .or_else(|| raw.strip_prefix("bearer "))
-        .map(|t| t.trim().to_string())
+        .map(str::trim)
         .filter(|t| !t.is_empty())
 }
 
@@ -132,7 +132,7 @@ where
             && tok.starts_with("mytask_")
             && let Some(resolver) = platform.get::<dyn ApiTokenResolver>()
         {
-            user = resolver.resolve(&tok, model.clone()).await;
+            user = resolver.resolve(tok, model.clone()).await;
         }
         // 3) Токен не наш по виду — возможно, это Bearer от провайдера входа
         //    (ChatGPT и прочие клиенты OAuth ходят именно так). Проверяет его
@@ -143,7 +143,7 @@ where
             && !tok.starts_with("mytask_")
             && let Some(resolver) = platform.get::<dyn OidcTokenResolver>()
         {
-            user = resolver.resolve(&tok, model.clone()).await;
+            user = resolver.resolve(tok, model.clone()).await;
         }
         Ok(CurrentUser(user.unwrap_or_else(|| AuthUser::guest(model))))
     }

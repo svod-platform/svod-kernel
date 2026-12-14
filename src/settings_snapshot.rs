@@ -11,7 +11,7 @@
 //!
 //! Здесь — снимок в реестре: владелец обновляет, остальные читают. Побочная
 //! польза: чтение перестало ходить в базу на каждый запрос.
-use std::sync::RwLock;
+use std::sync::{PoisonError, RwLock};
 
 use crate::domain::settings::Settings;
 
@@ -24,12 +24,15 @@ impl SettingsSnapshot {
 
     /// Текущие настройки.
     pub fn get(&self) -> Settings {
-        self.0.read().unwrap().clone()
+        self.0
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// Обновить снимок (после сохранения в админке).
     pub fn set(&self, s: Settings) {
-        *self.0.write().unwrap() = s;
+        *self.0.write().unwrap_or_else(PoisonError::into_inner) = s;
     }
 }
 
