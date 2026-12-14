@@ -1,13 +1,11 @@
-//! Сессионная аутентификация: JWT в httpOnly-cookie `session`.
+//! Сессионная аутентификация: управляемая сессия или JWT в httpOnly-cookie `session`.
 //!
-//! Ядро отвечает за секрет подписи, кодирование/декодирование токена и экстрактор
-//! текущего пользователя (`CurrentUser`) — этим пользуются и продукт, и плагины.
-//! Способы ВХОДА (локальный логин, OIDC, TOTP) и справочник аккаунтов остаются в
-//! продукте (`api::auth`) — они кладут личность в cookie через `encode_session`.
-use std::convert::Infallible;
+//! Ядро задаёт контракты сессии и экстрактор текущего пользователя (`CurrentUser`).
+//! Способ входа и проверку сессии реализует auth-плагин.
+use std::{borrow::Cow, convert::Infallible};
 
 use axum::extract::FromRequestParts;
-use axum::http::request::Parts;
+use axum::http::{HeaderMap, HeaderName, request::Parts};
 use axum_extra::extract::cookie::CookieJar;
 
 use crate::domain::access::{AuthUser, Role};
@@ -46,6 +44,47 @@ pub trait Session: Send + Sync {
 }
 
 crate::port!(dyn Session, "Session");
+
+/// Необязательный слой управляемых сессий. Его наличие отключает разбор JWT-cookie
+/// в экстракторе: личность из проверенной сессии передаётся через [`SessionUser`].
+pub trait SessionLayer: Send + Sync {
+    fn wrap(&self, app: axum::Router, state: &crate::AppState) -> axum::Router;
+
+    /// Дополнительные заголовки запроса, разрешаемые CORS.
+    fn request_headers(&self) -> Vec<HeaderName> {
+        Vec::new()
+    }
+}
+
+crate::port!(dyn SessionLayer, "SessionLayer");
+
+/// Хост регистрирует этот маркер, если подключает [`SessionLayer`] к роутеру.
+pub struct SessionLayerHost;
+
+crate::port!(SessionLayerHost, "SessionLayerHost");
+
+/// Личность из проверенной сессии, которую middleware кладёт в extensions запроса.
+#[derive(Clone)]
+pub struct SessionUser(pub AuthUser);
+
+/// Личность только из сессии, без проверки Bearer. В управляемом режиме
+/// отсутствие [`SessionUser`] никогда не приводит к разбору legacy cookie.
+pub fn session_user<'a>(
+    state: &crate::AppState,
+    headers: &HeaderMap,
+    managed: Option<&'a SessionUser>,
+) -> Option<Cow<'a, AuthUser>> {
+    if state.get::<dyn SessionLayer>().is_some() {
+        return managed.map(|user| Cow::Borrowed(&user.0));
+    }
+
+    let session = state.get::<dyn Session>()?;
+    let jar = CookieJar::from_headers(headers);
+    let cookie = jar.get(COOKIE)?;
+    session
+        .decode(cookie.value(), state.get::<crate::authz::RoleModel>())
+        .map(Cow::Owned)
+}
 
 /// Резолвер долгоживущих API-токенов (`mytask_*`). Плагин входа хранит токены
 /// (SHA-256) и по предъявленному plaintext возвращает личность. Ядро не знает,
@@ -114,17 +153,18 @@ where
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
         use axum::extract::FromRef;
 
-        // Модель ролей берём из реестра служб ЭТОГО приложения: раньше она
-        // бралась из глобала, и права зависели от того, какой продукт стартовал
-        // в процессе первым.
         let platform = crate::AppState::from_ref(state);
+        // 1) Сессия (основной путь UI).
+        if let Some(user) = session_user(
+            &platform,
+            &parts.headers,
+            parts.extensions.get::<SessionUser>(),
+        ) {
+            return Ok(CurrentUser(user.into_owned()));
+        }
+
         let model = platform.get::<crate::authz::RoleModel>();
-        let jar = CookieJar::from_headers(&parts.headers);
-        // 1) Cookie-сессия (основной путь UI).
-        let mut user = platform.get::<dyn Session>().and_then(|session| {
-            jar.get(COOKIE)
-                .and_then(|c| session.decode(c.value(), model.clone()))
-        });
+        let mut user = None;
         // 2) Нет валидной сессии — пробуем API-токен `Authorization: Bearer
         //    mytask_…` (агенты/интеграции). Резолвер приносит плагин входа.
         if user.is_none()
@@ -146,5 +186,126 @@ where
             user = resolver.resolve(tok, model.clone()).await;
         }
         Ok(CurrentUser(user.unwrap_or_else(|| AuthUser::guest(model))))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use axum::http::{HeaderValue, Request, header};
+
+    use super::*;
+    use crate::{AppState, authz::RoleModel, platform::Platform};
+
+    struct LegacySession;
+
+    fn auth_user(uid: &str, model: Option<Arc<RoleModel>>) -> AuthUser {
+        AuthUser {
+            uid: uid.into(),
+            sub: uid.into(),
+            name: uid.into(),
+            role: Role::new("reader"),
+            model,
+        }
+    }
+
+    impl Session for LegacySession {
+        fn encode(&self, _: &str, _: &str, _: &str, _: Role) -> String {
+            "legacy".into()
+        }
+
+        fn decode(&self, token: &str, model: Option<Arc<RoleModel>>) -> Option<AuthUser> {
+            (token == "legacy").then(|| auth_user("legacy", model))
+        }
+
+        fn signing_secret(&self) -> &str {
+            "test"
+        }
+    }
+
+    struct ManagedLayer;
+
+    impl SessionLayer for ManagedLayer {
+        fn wrap(&self, app: axum::Router, _: &AppState) -> axum::Router {
+            app
+        }
+    }
+
+    struct Tokens;
+
+    #[async_trait::async_trait]
+    impl ApiTokenResolver for Tokens {
+        async fn resolve(&self, token: &str, model: Option<Arc<RoleModel>>) -> Option<AuthUser> {
+            (token == "mytask_valid").then(|| auth_user("api", model))
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl OidcTokenResolver for Tokens {
+        async fn resolve(&self, token: &str, model: Option<Arc<RoleModel>>) -> Option<AuthUser> {
+            (token == "external").then(|| auth_user("oidc", model))
+        }
+    }
+
+    fn state(managed: bool) -> AppState {
+        let mut platform = Platform::new();
+        platform.provide::<dyn Session>(Arc::new(LegacySession));
+        platform.provide::<dyn ApiTokenResolver>(Arc::new(Tokens));
+        platform.provide::<dyn OidcTokenResolver>(Arc::new(Tokens));
+        if managed {
+            platform.provide::<dyn SessionLayer>(Arc::new(ManagedLayer));
+        }
+        Arc::new(platform)
+    }
+
+    async fn extract(state: &AppState, managed: bool, bearer: Option<&'static str>) -> AuthUser {
+        let (mut parts, ()) = Request::new(()).into_parts();
+        parts
+            .headers
+            .insert(header::COOKIE, HeaderValue::from_static("session=legacy"));
+        if managed {
+            parts
+                .extensions
+                .insert(SessionUser(auth_user("managed", None)));
+        }
+        if let Some(bearer) = bearer {
+            parts
+                .headers
+                .insert(header::AUTHORIZATION, HeaderValue::from_static(bearer));
+        }
+
+        match CurrentUser::from_request_parts(&mut parts, state).await {
+            Ok(CurrentUser(user)) => user,
+            Err(never) => match never {},
+        }
+    }
+
+    #[tokio::test]
+    async fn legacy_cookie_takes_precedence_without_session_layer() {
+        let state = state(false);
+        let user = extract(&state, true, Some("Bearer mytask_valid")).await;
+        assert_eq!(user.uid(), "legacy");
+    }
+
+    #[tokio::test]
+    async fn managed_session_takes_precedence_over_bearer() {
+        let state = state(true);
+        let user = extract(&state, true, Some("Bearer mytask_valid")).await;
+        assert_eq!(user.uid(), "managed");
+    }
+
+    #[tokio::test]
+    async fn missing_managed_session_skips_legacy_cookie() {
+        let state = state(true);
+        let guest = extract(&state, false, None).await;
+        assert!(guest.is_guest());
+        assert_eq!(guest.uid(), "");
+
+        let api = extract(&state, false, Some("Bearer mytask_valid")).await;
+        assert_eq!(api.uid(), "api");
+
+        let oidc = extract(&state, false, Some("Bearer external")).await;
+        assert_eq!(oidc.uid(), "oidc");
     }
 }
