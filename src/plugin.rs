@@ -347,8 +347,19 @@ impl PluginRegistry {
     /// Склеенная спека всех ЗАРЕГИСТРИРОВАННЫХ плагинов (не только включённых:
     /// контракт описывает поверхность сборки, а не текущую конфигурацию).
     pub fn openapi(&self) -> utoipa::openapi::OpenApi {
+        Self::collect_openapi(self.plugins.iter().map(Box::as_ref))
+    }
+
+    /// Контракт работающего сервера, без отключённых модулей и их зависимых.
+    pub fn enabled_openapi(&self) -> utoipa::openapi::OpenApi {
+        Self::collect_openapi(self.enabled())
+    }
+
+    fn collect_openapi<'a>(
+        plugins: impl IntoIterator<Item = &'a dyn Plugin>,
+    ) -> utoipa::openapi::OpenApi {
         let mut doc = utoipa::openapi::OpenApiBuilder::new().build();
-        for p in &self.plugins {
+        for p in plugins {
             if let Some(part) = p.openapi() {
                 doc.merge(part);
             }
