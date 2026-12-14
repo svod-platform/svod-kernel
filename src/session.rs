@@ -31,6 +31,11 @@ crate::port!(dyn Session, "Session");
 pub trait SessionLayer: Send + Sync {
     fn wrap(&self, app: axum::Router, state: &crate::AppState) -> axum::Router;
 
+    /// Имена cookie и заголовка для запросов из оболочки хоста.
+    fn csrf_transport(&self) -> Option<(&str, &str)> {
+        None
+    }
+
     /// Дополнительные заголовки запроса, разрешаемые CORS.
     fn request_headers(&self) -> Vec<HeaderName> {
         Vec::new()
