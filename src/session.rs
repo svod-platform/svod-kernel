@@ -1,40 +1,20 @@
-//! Сессионная аутентификация: JWT в httpOnly-cookie `session`.
+//! Сессионную личность устанавливает SessionLayer после проверки серверной сессии.
 //!
-//! Ядро отвечает за секрет подписи, кодирование/декодирование токена и экстрактор
-//! текущего пользователя (`CurrentUser`) — этим пользуются и продукт, и плагины.
-//! Способы ВХОДА (локальный логин, OIDC, TOTP) и справочник аккаунтов остаются в
-//! продукте (`api::auth`) — они кладут личность в cookie через `encode_session`.
+//! Ядро задаёт контракты сессии и экстрактор текущего пользователя (`CurrentUser`).
+//! Способ входа и проверку сессии реализует auth-плагин.
 use std::convert::Infallible;
 
 use axum::extract::FromRequestParts;
-use axum::http::request::Parts;
-use axum_extra::extract::cookie::CookieJar;
+use axum::http::{HeaderName, request::Parts};
 
-use crate::domain::access::{AuthUser, Role};
+use crate::domain::access::AuthUser;
 
 /// Имя cookie нашей сессии.
 pub const COOKIE: &str = "session";
 
-/// Механизм сессии приложения: подпись и разбор cookie-токена.
-///
-/// Ядро описывает контракт (кто такой пользователь и как достать его из
-/// запроса), но не формат токена: JWT — одна из реализаций, её приносит плагин
-/// входа. Раньше подпись лежала прямо здесь, и `jsonwebtoken` компилировался в
-/// любом проекте платформы, даже там, где сессии устроены иначе.
+/// Ключ приложения для подписания промежуточных токенов.
 pub trait Session: Send + Sync {
-    /// Подписать сессионный токен для личности. `uid` — стабильный идентификатор
-    /// актора (см. [`AuthUser::uid`]); `sub` — логин.
-    fn encode(&self, uid: &str, sub: &str, name: &str, role: Role) -> String;
-
-    /// Разобрать токен в личность. `model` — модель ролей приложения: она
-    /// попадает в личность, чтобы проверки прав не спрашивали её у процесса.
-    fn decode(
-        &self,
-        token: &str,
-        model: Option<std::sync::Arc<crate::authz::RoleModel>>,
-    ) -> Option<AuthUser>;
-
-    /// Секрет подписи — для продуктовых токенов на том же ключе (например,
+    /// Секрет подписи для продуктовых токенов (например,
     /// промежуточный pre-2FA токен плагина входа).
     fn signing_secret(&self) -> &str;
 
@@ -46,6 +26,27 @@ pub trait Session: Send + Sync {
 }
 
 crate::port!(dyn Session, "Session");
+
+/// Личность из проверенной сессии передаётся через [`SessionUser`].
+pub trait SessionLayer: Send + Sync {
+    fn wrap(&self, app: axum::Router, state: &crate::AppState) -> axum::Router;
+
+    /// Дополнительные заголовки запроса, разрешаемые CORS.
+    fn request_headers(&self) -> Vec<HeaderName> {
+        Vec::new()
+    }
+}
+
+crate::port!(dyn SessionLayer, "SessionLayer");
+
+/// Хост регистрирует этот маркер, если подключает [`SessionLayer`] к роутеру.
+pub struct SessionLayerHost;
+
+crate::port!(SessionLayerHost, "SessionLayerHost");
+
+/// Личность из проверенной сессии, которую middleware кладёт в extensions запроса.
+#[derive(Clone)]
+pub struct SessionUser(pub AuthUser);
 
 /// Резолвер долгоживущих API-токенов (`mytask_*`). Плагин входа хранит токены
 /// (SHA-256) и по предъявленному plaintext возвращает личность. Ядро не знает,
@@ -90,14 +91,14 @@ crate::port!(dyn OidcTokenResolver, "OidcTokenResolver");
 
 /// Bearer-токен из заголовка `Authorization` (без префикса `Bearer `). None —
 /// заголовка нет или он не Bearer.
-fn bearer_token(headers: &axum::http::HeaderMap) -> Option<String> {
+pub fn bearer_token(headers: &axum::http::HeaderMap) -> Option<&str> {
     let raw = headers
         .get(axum::http::header::AUTHORIZATION)?
         .to_str()
         .ok()?;
     raw.strip_prefix("Bearer ")
         .or_else(|| raw.strip_prefix("bearer "))
-        .map(|t| t.trim().to_string())
+        .map(str::trim)
         .filter(|t| !t.is_empty())
 }
 
@@ -114,17 +115,14 @@ where
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
         use axum::extract::FromRef;
 
-        // Модель ролей берём из реестра служб ЭТОГО приложения: раньше она
-        // бралась из глобала, и права зависели от того, какой продукт стартовал
-        // в процессе первым.
         let platform = crate::AppState::from_ref(state);
+        // 1) Сессия (основной путь UI).
+        if let Some(user) = parts.extensions.get::<SessionUser>() {
+            return Ok(CurrentUser(user.0.clone()));
+        }
+
         let model = platform.get::<crate::authz::RoleModel>();
-        let jar = CookieJar::from_headers(&parts.headers);
-        // 1) Cookie-сессия (основной путь UI).
-        let mut user = platform.get::<dyn Session>().and_then(|session| {
-            jar.get(COOKIE)
-                .and_then(|c| session.decode(c.value(), model.clone()))
-        });
+        let mut user = None;
         // 2) Нет валидной сессии — пробуем API-токен `Authorization: Bearer
         //    mytask_…` (агенты/интеграции). Резолвер приносит плагин входа.
         if user.is_none()
@@ -132,7 +130,7 @@ where
             && tok.starts_with("mytask_")
             && let Some(resolver) = platform.get::<dyn ApiTokenResolver>()
         {
-            user = resolver.resolve(&tok, model.clone()).await;
+            user = resolver.resolve(tok, model.clone()).await;
         }
         // 3) Токен не наш по виду — возможно, это Bearer от провайдера входа
         //    (ChatGPT и прочие клиенты OAuth ходят именно так). Проверяет его
@@ -143,8 +141,94 @@ where
             && !tok.starts_with("mytask_")
             && let Some(resolver) = platform.get::<dyn OidcTokenResolver>()
         {
-            user = resolver.resolve(&tok, model.clone()).await;
+            user = resolver.resolve(tok, model.clone()).await;
         }
         Ok(CurrentUser(user.unwrap_or_else(|| AuthUser::guest(model))))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use axum::http::{HeaderValue, Request, header};
+
+    use super::*;
+    use crate::{AppState, authz::RoleModel, domain::access::Role, platform::Platform};
+
+    fn auth_user(uid: &str, model: Option<Arc<RoleModel>>) -> AuthUser {
+        AuthUser {
+            uid: uid.into(),
+            sub: uid.into(),
+            name: uid.into(),
+            role: Role::new("reader"),
+            model,
+        }
+    }
+
+    struct Tokens;
+
+    #[async_trait::async_trait]
+    impl ApiTokenResolver for Tokens {
+        async fn resolve(&self, token: &str, model: Option<Arc<RoleModel>>) -> Option<AuthUser> {
+            (token == "mytask_valid").then(|| auth_user("api", model))
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl OidcTokenResolver for Tokens {
+        async fn resolve(&self, token: &str, model: Option<Arc<RoleModel>>) -> Option<AuthUser> {
+            (token == "external").then(|| auth_user("oidc", model))
+        }
+    }
+
+    fn state() -> AppState {
+        let mut platform = Platform::new();
+        platform.provide::<dyn ApiTokenResolver>(Arc::new(Tokens));
+        platform.provide::<dyn OidcTokenResolver>(Arc::new(Tokens));
+        Arc::new(platform)
+    }
+
+    async fn extract(state: &AppState, managed: bool, bearer: Option<&'static str>) -> AuthUser {
+        let (mut parts, ()) = Request::new(()).into_parts();
+        parts
+            .headers
+            .insert(header::COOKIE, HeaderValue::from_static("session=legacy"));
+        if managed {
+            parts
+                .extensions
+                .insert(SessionUser(auth_user("managed", None)));
+        }
+        if let Some(bearer) = bearer {
+            parts
+                .headers
+                .insert(header::AUTHORIZATION, HeaderValue::from_static(bearer));
+        }
+
+        match CurrentUser::from_request_parts(&mut parts, state).await {
+            Ok(CurrentUser(user)) => user,
+            Err(never) => match never {},
+        }
+    }
+
+    #[tokio::test]
+    async fn managed_session_takes_precedence_over_bearer() {
+        let state = state();
+        let user = extract(&state, true, Some("Bearer mytask_valid")).await;
+        assert_eq!(user.uid(), "managed");
+    }
+
+    #[tokio::test]
+    async fn missing_managed_session_skips_legacy_cookie() {
+        let state = state();
+        let guest = extract(&state, false, None).await;
+        assert!(guest.is_guest());
+        assert_eq!(guest.uid(), "");
+
+        let api = extract(&state, false, Some("Bearer mytask_valid")).await;
+        assert_eq!(api.uid(), "api");
+
+        let oidc = extract(&state, false, Some("Bearer external")).await;
+        assert_eq!(oidc.uid(), "oidc");
     }
 }

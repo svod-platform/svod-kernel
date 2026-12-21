@@ -69,7 +69,14 @@ pub fn internal<E: std::fmt::Display>(e: E) -> AppError {
 /// Перечисление → текстовая колонка и обратно (`serde_plain`: голое значение
 /// без кавычек, как оно лежит в базе — `draft`, а не `"draft"`).
 pub fn enc<T: serde::Serialize>(v: &T) -> String {
-    serde_plain::to_string(v).expect("enum serialize")
+    match try_enc(v) {
+        Ok(text) => text,
+        Err(error) => panic!("enum serialize: {error}"),
+    }
+}
+
+pub fn try_enc<T: serde::Serialize>(v: &T) -> crate::error::ApiResult<String> {
+    serde_plain::to_string(v).map_err(internal)
 }
 
 pub fn dec<T: serde::de::DeserializeOwned>(s: &str) -> crate::error::ApiResult<T> {

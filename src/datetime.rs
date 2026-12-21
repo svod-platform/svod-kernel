@@ -61,7 +61,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn localtime_сохраняет_дату_и_год_около_полуночи() {
+    fn localtime_preserves_date_and_year_across_midnight() -> anyhow::Result<()> {
         let path = std::env::temp_dir().join(format!("svod-tz-{}", uuid::Uuid::new_v4()));
         // TZif v1: одна зона UTC+3 без переходов.
         let mut tzif = [0; 54];
@@ -70,30 +70,32 @@ mod tests {
         tzif[43] = 4;
         tzif[44..48].copy_from_slice(&10_800_i32.to_be_bytes());
         tzif[50..].copy_from_slice(b"MSK\0");
-        std::fs::write(&path, tzif).unwrap();
+        std::fs::write(&path, tzif)?;
 
         let zone = server_zone(Some(OsStr::new("localtime")), path.as_os_str());
-        std::fs::remove_file(path).unwrap();
+        std::fs::remove_file(path)?;
 
-        let ts: Timestamp = "2025-12-31T21:30:00Z".parse().unwrap();
+        let ts: Timestamp = "2025-12-31T21:30:00Z".parse()?;
         let local = ts.to_zoned_datetime(zone);
         assert_eq!(local.date().to_string(), "2026-01-01");
         assert_eq!(
             rfc3339(local.timestamp(), local.offset()),
             "2026-01-01T00:30:00+03:00"
         );
+        Ok(())
     }
 
     #[test]
-    fn метка_сохраняет_точность_и_локальную_дату() {
+    fn timestamp_preserves_precision_and_local_date() -> anyhow::Result<()> {
         for fraction in ["", ".120", ".123450", ".123456780"] {
             let input = format!("2024-02-29T23:15:00{fraction}+00:00");
-            let ts = input.parse().unwrap();
+            let ts = input.parse()?;
             assert_eq!(utc_rfc3339(ts), input);
             assert_eq!(
                 rfc3339(ts, Offset::constant(3)),
                 format!("2024-03-01T02:15:00{fraction}+03:00")
             );
         }
+        Ok(())
     }
 }

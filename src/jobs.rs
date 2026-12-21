@@ -23,6 +23,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use diesel_async::AsyncPgConnection;
 
 use crate::error::ApiResult;
 
@@ -35,6 +36,17 @@ pub trait JobQueue: Send + Sync {
     /// Поставить задание в очередь. Возврат `Ok` означает «принято к
     /// исполнению», а не «выполнено».
     async fn enqueue(&self, kind: &str, payload: Vec<u8>) -> ApiResult<()>;
+
+    /// Insert a job using the caller's PostgreSQL transaction without committing it.
+    async fn enqueue_in_transaction(
+        &self,
+        conn: &mut AsyncPgConnection,
+        kind: &str,
+        payload: Vec<u8>,
+    ) -> ApiResult<()>;
+
+    /// Wake a worker after the caller has committed transactional jobs.
+    fn wake_after_commit(&self);
 
     /// Объявить, кто исполняет этот вид работ. Зовётся при старте.
     ///

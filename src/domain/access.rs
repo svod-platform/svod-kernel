@@ -34,8 +34,7 @@ impl AuthUser {
     pub fn can(&self, cap: &str) -> bool {
         self.model
             .as_ref()
-            .and_then(|m| m.role(self.role.key()))
-            .is_some_and(|r| r.caps.contains(&cap))
+            .is_some_and(|m| m.has_cap(self.role.key(), cap))
     }
 
     /// Посетитель без сессии.
@@ -102,5 +101,52 @@ impl Role {
 impl std::fmt::Display for Role {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::authz::{RoleDef, RoleModel, caps};
+    use std::sync::Arc;
+
+    fn product(caps: &'static [&'static str]) -> Arc<RoleModel> {
+        Arc::new(RoleModel {
+            roles: vec![RoleDef {
+                id: "editor",
+                label_ru: "Редактор",
+                label_en: "Editor",
+                caps,
+                clearance: 2,
+            }],
+            anonymous: "visitor",
+            default: "editor",
+        })
+    }
+
+    #[test]
+    fn same_role_uses_the_current_products_capabilities() -> serde_json::Result<()> {
+        let mut user = AuthUser {
+            uid: "42".into(),
+            sub: "alice".into(),
+            name: "Alice".into(),
+            role: serde_json::from_str("\"editor\"")?,
+            model: Some(product(&["object.create"])),
+        };
+        assert!(user.can("object.create"));
+        assert!(!user.can(caps::ADMIN));
+        assert_eq!(user.clearance(), 2);
+        user.model = Some(product(&[caps::ADMIN]));
+        assert!(user.can(caps::ADMIN));
+        assert!(!user.can("object.create"));
+        assert_eq!(serde_json::to_string(&user.role)?, "\"editor\"");
+        user.role = Role::new("admin");
+        assert!(!user.can(caps::ADMIN));
+        assert_eq!(user.clearance(), 0);
+        let guest = AuthUser::guest(user.model);
+        assert!(guest.is_guest());
+        assert!(guest.role.is("visitor"));
+        assert!(!guest.can(caps::ADMIN));
+        Ok(())
     }
 }

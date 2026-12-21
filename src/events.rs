@@ -89,6 +89,9 @@ impl Event {
 /// redis-клиент компилировался в любом проекте платформы, даже там, где под
 /// один и никакого Redis нет.
 pub trait EventBus: Send + Sync {
+    /// Private publications use the durable router and never go to SSE.
+    fn router(&self) -> &dyn EventRouter;
+
     /// Опубликовать событие (живые обновления).
     fn publish(&self, e: Event);
 
@@ -125,3 +128,130 @@ pub type NotifyFuture<'a> = std::pin::Pin<Box<dyn std::future::Future<Output = (
 
 /// Обработчик материализации: (событие, логин инициатора) → работа.
 pub type Notifier = Box<dyn for<'a> Fn(&'a Event, &'a str) -> NotifyFuture<'a> + Send + Sync>;
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Publication {
+    pub source: String,
+    /// None identifies a static publisher; dynamic installations always have a UUID.
+    pub instance: Option<Uuid>,
+    pub topic: String,
+    pub version: u32,
+    pub payload: serde_json::Value,
+    pub key: Option<String>,
+    pub depth: u8,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Eq, PartialEq, Ord, PartialOrd)]
+pub struct EventTarget {
+    pub id: String,
+    pub instance: Option<Uuid>,
+    pub handler: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, utoipa::ToSchema)]
+pub struct EventDefinition {
+    pub source: String,
+    pub instance: Option<Uuid>,
+    pub topic: String,
+    pub version: u32,
+    pub schema: serde_json::Value,
+}
+
+#[async_trait::async_trait]
+pub trait EventModule: Send + Sync {
+    fn name(&self) -> &'static str;
+
+    fn definitions(&self, _state: &crate::AppState) -> Vec<EventDefinition> {
+        Vec::new()
+    }
+
+    fn definition(&self, state: &crate::AppState, event: &Publication) -> Option<EventDefinition> {
+        self.definitions(state)
+            .into_iter()
+            .find(|d| d.matches(event))
+    }
+
+    async fn targets(
+        &self,
+        state: &crate::AppState,
+        event: &Publication,
+    ) -> crate::error::ApiResult<Vec<EventTarget>>;
+
+    /// A successful return acknowledges this target only. Retries reuse `id`.
+    async fn deliver(
+        &self,
+        state: &crate::AppState,
+        id: Uuid,
+        event: &Publication,
+        target: &EventTarget,
+    ) -> anyhow::Result<()>;
+}
+
+#[async_trait::async_trait]
+pub trait EventRouter: Send + Sync {
+    fn declare(&self, definition: EventDefinition);
+    fn register(&self, module: std::sync::Arc<dyn EventModule>);
+    fn definitions(&self, state: &crate::AppState) -> Vec<EventDefinition>;
+    async fn publish(
+        &self,
+        state: &crate::AppState,
+        event: Publication,
+    ) -> crate::error::ApiResult<(Uuid, bool)>;
+}
+
+impl EventDefinition {
+    pub fn matches(&self, event: &Publication) -> bool {
+        self.source == event.source
+            && self.instance == event.instance
+            && self.topic == event.topic
+            && self.version == event.version
+    }
+}
+
+/// A static publisher owns its schema. Only the explicitly selected payload goes to subscribers.
+pub struct SystemTopic {
+    pub source: &'static str,
+    pub topic: &'static str,
+    pub version: u32,
+}
+
+impl SystemTopic {
+    pub fn declare(&self, state: &crate::AppState, schema: impl FnOnce() -> serde_json::Value) {
+        if let Some(bus) = state.get::<dyn EventBus>() {
+            bus.router().declare(EventDefinition {
+                source: self.source.into(),
+                instance: None,
+                topic: self.topic.into(),
+                version: self.version,
+                schema: schema(),
+            });
+        }
+    }
+
+    pub async fn emit(
+        &self,
+        state: &crate::AppState,
+        key: Option<String>,
+        payload: serde_json::Value,
+    ) -> crate::error::ApiResult<Option<Uuid>> {
+        let Some(bus) = state.get::<dyn EventBus>() else {
+            return Ok(None);
+        };
+        let (id, _) = bus
+            .router()
+            .publish(
+                state,
+                Publication {
+                    source: self.source.into(),
+                    instance: None,
+                    topic: self.topic.into(),
+                    version: self.version,
+                    key,
+                    payload,
+                    depth: 0,
+                },
+            )
+            .await?;
+        Ok(Some(id))
+    }
+}
