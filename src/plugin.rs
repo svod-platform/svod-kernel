@@ -11,11 +11,68 @@
 //! механическим шагом, когда общее ядро (домен/шина/auth-сессия) переедет в
 //! `svod-kernel`. OpenAPI и миграции в этот заход остаются
 //! централизованными (агрегация из плагинов — следующий этап).
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use axum::Router;
 
 use crate::AppState;
+
+#[derive(Clone, Copy, Debug)]
+pub struct Permission {
+    pub key: &'static str,
+    pub description: &'static str,
+}
+
+impl Permission {
+    pub const fn new(key: &'static str, description: &'static str) -> Self {
+        Self { key, description }
+    }
+}
+
+/// Each active action has exactly one owner in this application.
+#[derive(Default)]
+pub struct StaticPermissions(BTreeMap<&'static str, (&'static str, &'static str)>);
+crate::port!(StaticPermissions, "StaticPermissions");
+
+impl StaticPermissions {
+    pub fn new<'a>(
+        entries: impl IntoIterator<Item = (&'static str, &'a [Permission])>,
+    ) -> anyhow::Result<Self> {
+        let mut registry = Self::default();
+        for (owner, declarations) in entries {
+            for &Permission { key, description } in declarations {
+                anyhow::ensure!(
+                    key.len() <= 128
+                        && key != crate::authz::caps::ADMIN
+                        && !key.starts_with("integrations.")
+                        && key.split('.').all(|segment| !segment.is_empty()
+                            && segment
+                                .bytes()
+                                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-')))
+                        && !description.is_empty()
+                        && description.len() <= 512
+                        && description.trim() == description
+                        && !description.chars().any(char::is_control),
+                    "Invalid permission '{key}' declared by {owner}"
+                );
+                if let Some((previous, _)) = registry.0.insert(key, (owner, description)) {
+                    anyhow::bail!("Permission '{key}' declared by both {previous} and {owner}");
+                }
+            }
+        }
+        Ok(registry)
+    }
+
+    pub fn contains(&self, key: &str) -> bool {
+        self.0.contains_key(key)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&'static str, Permission)> + '_ {
+        self.0
+            .iter()
+            .map(|(&key, &(owner, description))| (owner, Permission { key, description }))
+    }
+}
 
 /// Паспорт плагина: идентификатор, зависимости и включён ли по умолчанию.
 #[derive(Clone, Debug)]
@@ -62,6 +119,18 @@ pub struct PluginManifest {
     pub features: &'static [&'static str],
 }
 
+/// Per-request contributions to the product specification from live connections.
+#[async_trait::async_trait]
+pub trait LiveOpenApi: Send + Sync {
+    async fn extend(
+        &self,
+        state: &AppState,
+        user: &crate::domain::access::AuthUser,
+        spec: &mut utoipa::openapi::OpenApi,
+    ) -> crate::error::ApiResult<()>;
+}
+crate::port!(dyn LiveOpenApi, "LiveOpenApi");
+
 /// Вклад плагина в навигацию (метаданные пункта меню для фронта).
 ///
 /// Фронт получает список включённых плагинов из `/config` и строит меню сам;
@@ -100,6 +169,10 @@ pub struct NavContribution {
 pub trait Plugin: Send + Sync {
     /// Паспорт плагина.
     fn manifest(&self) -> PluginManifest;
+    /// Actions that can be assigned through RBAC while this module is enabled.
+    fn permissions(&self) -> &'static [Permission] {
+        &[]
+    }
     /// Суб-роутер плагина (без применённого состояния — хост применит одно общее).
     fn routes(&self) -> Router<AppState>;
     /// Вклад в навигацию (по умолчанию — без пунктов).
@@ -260,9 +333,20 @@ impl PluginRegistry {
         problems
     }
 
+    fn permissions(&self) -> anyhow::Result<StaticPermissions> {
+        StaticPermissions::new(
+            self.enabled()
+                .into_iter()
+                .map(|p| (p.manifest().id, p.permissions())),
+        )
+    }
+
     /// Проверить состав по манифестам до открытия хранилища и миграций.
     pub fn check_manifests(&self) -> Vec<String> {
         let mut problems = Vec::new();
+        if let Err(error) = self.permissions() {
+            problems.push(error.to_string());
+        }
         let mut ids = HashSet::new();
         for plugin in &self.plugins {
             let id = plugin.manifest().id;
@@ -323,6 +407,7 @@ impl PluginRegistry {
         &self,
         platform: &mut crate::platform::Platform,
     ) -> anyhow::Result<()> {
+        platform.provide(std::sync::Arc::new(self.permissions()?));
         for p in self.enabled() {
             p.provide_ports(platform)
                 .await
@@ -449,6 +534,14 @@ mod tests {
 
     struct Dummy(PluginManifest);
     impl Plugin for Dummy {
+        fn permissions(&self) -> &'static [Permission] {
+            if self.0.id.starts_with("reader-") {
+                const ACTIONS: &[Permission] = &[Permission::new("examples.read", "Read examples")];
+                ACTIONS
+            } else {
+                &[]
+            }
+        }
         fn manifest(&self) -> PluginManifest {
             PluginManifest { ..self.0 }
         }
@@ -472,6 +565,41 @@ mod tests {
             provides: &[],
             features: &[],
         }))
+    }
+
+    #[test]
+    fn only_enabled_owners_contribute_permissions() -> anyhow::Result<()> {
+        let mut modules = PluginRegistry::new(["dependency".to_string()]);
+        modules.register(plug("dependency", &[], true));
+        modules.register(plug(
+            "reader-dependent",
+            &[PluginDep {
+                id: "dependency",
+                version: "0.1",
+            }],
+            true,
+        ));
+        assert!(!modules.permissions()?.contains("examples.read"));
+        modules.register(plug("reader-first", &[], true));
+        assert!(modules.permissions()?.contains("examples.read"));
+        modules.register(plug("reader-second", &[], true));
+        assert!(modules.permissions().is_err());
+        assert!(!modules.check_manifests().is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn reserved_or_invalid_permission_keys_are_rejected() {
+        for declarations in [
+            &[Permission::new("admin", "Grant administration")][..],
+            &[Permission::new(
+                "integrations.another.view",
+                "Foreign owner",
+            )],
+            &[Permission::new("read..all", "Invalid key")],
+        ] {
+            assert!(StaticPermissions::new([("examples", declarations)]).is_err());
+        }
     }
 
     /// Несовместимость с ядром и с версией другого плагина ловится на старте.

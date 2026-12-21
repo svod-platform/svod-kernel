@@ -36,11 +36,6 @@ pub trait Product: Send + Sync {
     /// Состав плагинов: и общие блоки платформы, и свой домен.
     fn plugins(&self) -> Vec<Box<dyn Plugin>>;
 
-    /// Маршруты, опубликованные после запуска сервера.
-    fn live_openapi(&self) -> Option<fn(&crate::AppState, &mut utoipa::openapi::OpenApi)> {
-        None
-    }
-
     /// Обернуть `/api/v1` слоями продукта (фильтры запросов поверх маршрутов
     /// плагинов). Пути внутри — без префикса `/api/v1`. По умолчанию слоёв нет.
     ///
