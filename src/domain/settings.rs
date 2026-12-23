@@ -44,8 +44,8 @@ pub struct Settings {
     /// Адрес отправителя (From).
     pub smtp_from: String,
 
-    // ── ЕЛК (OIDC) ──────────────────────────────────────────────
-    /// URL realm-а Keycloak; пусто — вход через ЕЛК выключен.
+    // Настройки OIDC.
+    /// URL издателя OIDC. Пустое значение отключает вход через провайдера.
     pub oidc_issuer: String,
     pub oidc_client_id: String,
     pub oidc_client_secret: String,
@@ -78,12 +78,12 @@ pub struct Settings {
     /// Внутренний телефон поддержки (пусто → не показывать).
     pub support_ext: String,
 
-    // ── LLM-микросервис (расширение терсовых отчётов) ───────────
+    // Настройки LLM-шлюза.
     /// Полный URL completions-эндпоинта (Open WebUI/Ollama-совместимый).
     pub webui_url: String,
     /// Bearer-токен LLM-шлюза (наружу не отдаётся, только признак «задан»).
     pub webui_token: String,
-    /// Имя модели (напр. `gemma3:12b`).
+    /// Идентификатор модели на шлюзе.
     pub webui_model: String,
     /// Системный промпт (опционально).
     pub webui_system_prompt: String,
@@ -286,7 +286,7 @@ impl Settings {
         self.email_enabled && !self.smtp_host.trim().is_empty() && !self.smtp_from.trim().is_empty()
     }
 
-    /// Вход через ЕЛК настроен, если задан issuer.
+    /// Вход через OIDC настроен, если задан issuer.
     pub fn oidc_configured(&self) -> bool {
         !self.oidc_issuer.trim().is_empty()
     }
