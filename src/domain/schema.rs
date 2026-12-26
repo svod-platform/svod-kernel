@@ -1,11 +1,8 @@
-//! Схема объекта: описание продуктовых полей ДАННЫМИ (фаза 4, шаг 1).
+//! Схема объектов приложения.
 //!
-//! Продукт (реестр ИИ, позже — публикации) регистрирует свою [`ObjectSchema`] —
-//! набор [`FieldDescriptor`] (имя/тип/группа/обязательность/переводимость/метки).
-//! Пока это МЕТАДАННЫЕ поверх существующих типизированных полей `CardVersion`:
-//! их отдаёт эндпоинт `/schema`, а движок (валидация из схемы, JSONB-хранение,
-//! динамическая форма) подключается на следующих шагах. Имена полей — camelCase,
-//! совпадают с ключами `translations`/DTO.
+//! [`ObjectSchema`] описывает типы и группы полей. Для каждого поля
+//! [`FieldDescriptor`] задаёт имя, тип, обязательность и правила перевода.
+//! Имена полей совпадают с ключами DTO и `translations`.
 
 use serde::Serialize;
 use utoipa::ToSchema;
@@ -34,10 +31,10 @@ pub enum FieldKind {
 #[derive(Clone, Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct FieldDescriptor {
-    /// Имя поля (camelCase) — ключ в `translations`/DTO/будущем JSONB `data`.
+    /// Имя поля в camelCase, общее для DTO, `translations` и JSONB `data`.
     pub name: &'static str,
     pub kind: FieldKind,
-    /// Семантическая группа (для вёрстки формы), напр. `application`/`data`/`model`.
+    /// Группа полей формы, например `data`.
     pub group: &'static str,
     /// Идентификаторы типов объекта, для которых поле ОБЯЗАТЕЛЬНО (пусто — необязательное).
     pub required_for: Vec<&'static str>,
@@ -54,17 +51,11 @@ pub struct FieldDescriptor {
     /// Вид справочника для `FieldKind::Reference`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reference_kind: Option<&'static str>,
-    /// Значения поля — КОДЫ карточек этого же реестра, а не свободный текст.
-    /// Интерфейс по ним строит ссылки; введённое «мимо» кода ссылкой не станет и
-    /// показывается как «недоступно» — но узнать об этом можно было только на
-    /// опубликованной карточке. Признак объявляет продукт: ядро не знает, какие
-    /// его поля ссылаются на объекты.
+    /// Поле содержит коды связанных объектов каталога. Например, `relatedObjects`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub refs_objects: bool,
-    /// Поле задаёт ВЛАДЕЛЬЦА объекта: его значение (ФИО/логин) даёт человеку права
-    /// на карточку (`domain::access::owns`). У реестра ИИ это бизнес- и технический
-    /// владелец, у публикаций — например, ответственный автор. Ядро не знает имён
-    /// таких полей, поэтому продукт помечает их здесь.
+    /// ФИО или логин в этом поле определяет владельца карточки.
+    /// Схема приложения помечает поля, которые учитывает `domain::access::owns`.
     #[serde(default)]
     pub owner: bool,
 }
@@ -97,7 +88,7 @@ impl FieldDescriptor {
         self.label_en = en;
         self
     }
-    /// Значения — коды карточек реестра (см. [`FieldDescriptor::refs_objects`]).
+    /// Значения поля — коды связанных объектов (см. [`FieldDescriptor::refs_objects`]).
     pub fn refs_objects(mut self) -> Self {
         self.refs_objects = true;
         self
@@ -131,14 +122,14 @@ impl FieldDescriptor {
     }
 }
 
-/// Тип объекта продукта (напр. «ИИ-сервис»/«Модель» или «Статья»/«Монография»).
+/// Тип объекта каталога, например `resource` для ресурса данных.
 #[derive(Clone, Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ObjectTypeDescriptor {
     pub id: &'static str,
     pub label_ru: &'static str,
     pub label_en: &'static str,
-    /// Префикс автогенерируемого кода объекта (`SVC-2026-001`, `ART-2026-001`).
+    /// Префикс кода объекта, например `RES` в `RES-2026-001`.
     pub code_prefix: &'static str,
 }
 
@@ -157,7 +148,7 @@ pub struct GroupDescriptor {
 #[derive(Clone, Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ObjectSchema {
-    /// Идентификатор продукта (`airegistry`/`repo`).
+    /// Стабильный идентификатор приложения.
     pub product: &'static str,
     pub object_types: Vec<ObjectTypeDescriptor>,
     /// Группы полей в порядке отображения (блоки карточки/формы).
