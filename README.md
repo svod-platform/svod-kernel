@@ -1,14 +1,9 @@
 # svod-kernel
 
-[Инструкция для агентов: перенос сервиса на модульный СВОД](SERVICE-MIGRATION.md). Обновляйте ядро, хост и выбранные плагины вместе.
+[Agent guide: migrating a service to modular SVOD](SERVICE-MIGRATION.md). Update the core, host, and selected plugins together.
 
-Словарь и загрузчик платформы: типы, порты, реестр служб, жизненный цикл плагина.
-Ни одной реализации — ни почты, ни поиска, ни базы, только контракты.
-Изменяемого глобального состояния нет.
+Platform vocabulary and loader: types, ports, service registry, plugin lifecycle.
+No implementations — no email, search, or database, only contracts.
+There is no mutable global state.
 
-Часть платформы **«Свод»**, на которой собираются продукты НИУ ВШЭ: реестр
-ИИ-сервисов (`airegistry`) и Репозиторий исследовательских данных (`hserepo`).
-
-Крейт версионируется независимо; продукт подключает его сабмодулем и сводит все
-ссылки на ядро к одной копии через `[patch]` — иначе типы из разных копий ядра
-не совпадут.
+Check out `svod-kernel` and `svod-tracing` as sibling directories from [svod-platform](https://github.com/svod-platform). All modules in an application must use the same copy of the kernel. Pin the revisions of the kernel and its dependent modules together.

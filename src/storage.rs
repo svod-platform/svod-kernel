@@ -1,52 +1,49 @@
-//! Ручка хранилища: то, что хост передаёт плагину, чтобы тот принёс СВОИ
-//! реализации портов.
+//! Storage handle: what the host passes to a plugin so it can provide its OWN port implementations.
 //!
-//! **Что здесь исправляется.** Раньше в оболочке продукта жил один тип
-//! `PgRepo`, реализующий все тринадцать портов восьми разных плагинов, и
-//! трейт-агрегат `FullStore`, перечисляющий их списком. Это значит: чтобы
-//! добавить плагин со своими таблицами, надо было править ЧУЖОЙ файл в хосте —
-//! ровно та связность, ради устранения которой затевалась платформа. Продукт,
-//! которому не нужен MDM, всё равно тащил его строки и запросы.
+//! **What this fixes.** Previously, the product shell contained a single `PgRepo` type implementing
+//! all thirteen ports for eight different plugins, plus a `FullStore` aggregate trait listing them
+//! all. That meant adding a plugin with its own tables required editing a file in the host
+//! belonging to SOMEONE ELSE — exactly the coupling the platform was created to eliminate. A
+//! product that did not need MDM still carried its tables and queries.
 //!
-//! Теперь хост открывает хранилище и раздаёт ручку, а таблицы, строки, запросы
-//! и регистрацию портов держит у себя тот плагин, чьи это данные.
+//! Now the host opens the storage and distributes a handle, while each plugin owns its tables,
+//! records, queries, and port registrations.
 //!
-//! Ядро НЕ знает, какие таблицы существуют: `Storage` — это доступ к базе, а не
-//! её схема.
+//! The core does NOT know which tables exist: `Storage` provides database access, not its schema.
 use diesel_async::AsyncPgConnection;
 use diesel_async::pooled_connection::deadpool::Pool;
 
 use crate::error::AppError;
 
-/// Пул соединений Postgres (общий на все плагины: одна база — один пул).
+/// Postgres connection pool (shared by all plugins: one database, one pool).
 pub type PgPool = Pool<AsyncPgConnection>;
 
-/// Кто подключает хранилища и применяет их миграции.
+/// Who wires up storage and applies its migrations.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StorageMode {
-    /// Хост предоставляет общий PostgreSQL или память для разработки.
+    /// The host provides shared PostgreSQL or in-memory storage for development.
     HostManaged,
-    /// Каждый плагин подключает свои хранилища и готовит их в своём формате.
+    /// Each plugin wires up its own storage and prepares it in its own format.
     PluginManaged,
 }
 
-/// Где живут данные этого запуска.
+/// Where this deployment's data lives.
 ///
-/// Выбор делает хост по конфигурации; плагин лишь отвечает, чем закрыть свои
-/// порты в каждом случае.
+/// The host chooses based on configuration; the plugin only specifies what should back its ports in
+/// each case.
 #[derive(Clone)]
 pub enum Storage {
-    /// Боевое хранилище. Миграции продукта уже применены хостом.
+    /// Production storage. The host has already applied the product migrations.
     Postgres(PgPool),
-    /// In-memory (демо и тесты, один процесс). `seed_demo` — наполнить ли
-    /// демо-данными: что считать демо-данными, знает сам плагин.
+    /// In-memory (demo and tests, single process). `seed_demo` controls whether to populate it with
+    /// demo data; the plugin itself knows what counts as demo data.
     Memory { seed_demo: bool },
 }
 
 crate::port!(Storage, "HostStorage");
 
 impl Storage {
-    /// Пул, если хранилище реляционное.
+    /// Pool, if the storage is relational.
     pub fn pool(&self) -> Option<&PgPool> {
         match self {
             Storage::Postgres(p) => Some(p),
@@ -54,20 +51,20 @@ impl Storage {
         }
     }
 
-    /// Нужно ли наполнять пустое хранилище демо-данными.
+    /// Whether to populate an empty store with demo data.
     pub fn seed_demo(&self) -> bool {
         matches!(self, Storage::Memory { seed_demo: true })
     }
 }
 
-/// Ошибка инфраструктуры → ошибка приложения. Нужна всем реализациям портов,
-/// поэтому живёт рядом с ручкой, а не копируется в каждый плагин.
+/// Infrastructure error → application error. All port implementations need this, so it lives
+/// alongside the handler rather than being copied into every plugin.
 pub fn internal<E: std::fmt::Display>(e: E) -> AppError {
     AppError::Internal(e.to_string())
 }
 
-/// Перечисление → текстовая колонка и обратно (`serde_plain`: голое значение
-/// без кавычек, как оно лежит в базе — `draft`, а не `"draft"`).
+/// Enum → text column and back (`serde_plain`: bare value without quotes, as stored in the database
+/// — `draft`, not `"draft"`).
 pub fn enc<T: serde::Serialize>(v: &T) -> String {
     match try_enc(v) {
         Ok(text) => text,
@@ -83,9 +80,9 @@ pub fn dec<T: serde::de::DeserializeOwned>(s: &str) -> crate::error::ApiResult<T
     serde_plain::from_str(s).map_err(|e| AppError::Internal(format!("decode «{s}»: {e}")))
 }
 
-/// Переводы карточки → JSONB-значение и обратно. Тип `Translations` — общий
-/// (ядро), поэтому и его укладка в колонку общая: иначе каждый плагин с
-/// двуязычными полями переписывал бы одно и то же.
+/// Card translations → JSONB value and back. The `Translations` type is shared by the core, so its
+/// column encoding is shared too; otherwise every plugin with bilingual fields would have to
+/// reimplement the same thing.
 pub fn trans_to_json(t: &crate::domain::models::Translations) -> serde_json::Value {
     serde_json::to_value(t).unwrap_or_else(|_| serde_json::json!({}))
 }

@@ -1,16 +1,15 @@
-//! Текущие эффективные настройки установки.
+//! Current effective installation settings.
 //!
-//! Настройки живут в БД и перекрываются окружением; собирает их раздел
-//! настроек. Но ЧИТАЮТ их многие: почта берёт SMTP, интерфейс — название
-//! организации и контакты поддержки, интеграции — свои адреса.
+//! Settings are stored in the database and overridden by the environment; the settings section
+//! assembles them. But MANY components read them: email uses SMTP settings, the UI uses the
+//! organization name and support contacts, and integrations use their own URLs.
 //!
-//! Раньше каждый читатель звал `svod_plugin_settings::effective_settings`
-//! напрямую — то есть плагины зависели от крейта раздела настроек компиляцией,
-//! мимо реестра служб. Тумблер «выключить плагин» при этом оставался фикцией:
-//! код всё равно был связан.
+//! Previously, every reader called `svod_plugin_settings::effective_settings` directly — meaning
+//! plugins depended on the settings section's crate at compile time, bypassing the service
+//! registry. The “disable plugin” toggle was still an illusion: the code remained coupled.
 //!
-//! Здесь — снимок в реестре: владелец обновляет, остальные читают. Побочная
-//! польза: чтение перестало ходить в базу на каждый запрос.
+//! Here, settings are a snapshot in the registry: the owner updates it, and other components read
+//! it. An added benefit: reads no longer hit the database on every request.
 use std::sync::{PoisonError, RwLock};
 
 use crate::domain::settings::Settings;
@@ -22,7 +21,7 @@ impl SettingsSnapshot {
         SettingsSnapshot(RwLock::new(s))
     }
 
-    /// Текущие настройки.
+    /// Current settings.
     pub fn get(&self) -> Settings {
         self.0
             .read()
@@ -30,7 +29,7 @@ impl SettingsSnapshot {
             .clone()
     }
 
-    /// Обновить снимок (после сохранения в админке).
+    /// Update the snapshot (after saving in the admin UI).
     pub fn set(&self, s: Settings) {
         *self.0.write().unwrap_or_else(PoisonError::into_inner) = s;
     }
@@ -44,7 +43,7 @@ impl Default for SettingsSnapshot {
 
 crate::port!(SettingsSnapshot, "SettingsSnapshot");
 
-/// Настройки приложения (значения по умолчанию, если раздел настроек выключен).
+/// Application settings (defaults if the settings section is disabled).
 pub fn current(p: &crate::AppState) -> Settings {
     p.get::<SettingsSnapshot>()
         .map(|s| s.get())

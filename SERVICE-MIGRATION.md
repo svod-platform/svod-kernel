@@ -1,38 +1,26 @@
-# Перенос сервиса на модульный СВОД
+# Migrating a service to modular SVOD
 
-Задача агента: подготовить один PR в репозиторий продукта. Обновить зависимости, сборку модулей, клиент входа и проверки доступа. Сохранить UUID пользователей, назначения, объектные права, историю и очереди. Не менять рабочую БД, не включать CI, не сливать PR и не выкатывать сервис.
+Prepare one MR in the product repository. Update dependencies, module assembly, the login client, and access checks. Preserve user UUIDs, assignments, object permissions, history, and queues. Do not change the production database, enable CI, merge the MR, or deploy the service.
 
-## 1. Зафиксировать исходное поведение
+## 1. Record the current behavior
 
-Найдите `impl Product`, `Product::plugins`, сборку роутера и Swagger, хранилища, собственные реализации `Session`, `JobQueue`, `EventBus`, `NotificationRepo`, вызовы `user.can`, `authorize` и клиент HTTP. Сверьте конфигурацию развёртывания, миграции, фоновые процессы и зарегистрированные пакеты. Не выводите секреты или значения cookie в отчёт.
+Find `impl Product`, `Product::plugins`, router and Swagger assembly, storage, custom implementations of `Session`, `JobQueue`, `EventBus`, `NotificationRepo`, calls to `user.can`, `authorize`, and the HTTP client. Check deployment configuration, migrations, background processes, and registered packages. Do not include secrets or cookie values in the report.
 
-Составьте таблицу: операция, старая роль, область данных, требуемое разрешение, ожидаемый отказ. Согласуйте неоднозначные назначения с владельцем сервиса. Не делайте всех пользователей администраторами и не выдавайте `*` для прохождения тестов.
+Create a table: operation, current role, data scope, required permission, expected denial. Confirm ambiguous assignments with the service owner. Do not make all users administrators or grant `*` to pass tests.
 
-- В `airegistry` отдельно проверьте доступ к карточкам сервисов, назначение ответственных, модерацию, справочники и уведомления. Не подключайте файловое хранилище ради полей со ссылками.
-- В `hserepo` отдельно проверьте чтение закрытых объектов, публикацию версий, загрузку, удаление и доступ к ранее сохранённым файлам. Не меняйте ключи объектов, бакет и выделенный префикс загрузок. Если продукт использует другой поставщик данных, сохраните его контракт.
+For the application, separately check permissions for connecting integrations, making internal requests, reading the catalog, receiving events, and accessing previously saved files.
 
-Это список для проверки по исходникам продукта, а не утверждение, что каждый из этих модулей подключён.
+## 2. Assemble a consistent set of repositories
 
-## 2. Собрать согласованный набор репозиториев
+Check out the required [svod-platform](https://github.com/svod-platform) repositories side by side, including `svod-tracing` for the kernel and SDK. Pin each revision by its full commit SHA. If the application uses submodules, save the previous application commit for rollback and run `git submodule update --init --recursive` from its root.
 
-Используйте ветки из PR в `svod-platform`. Перед переносом закрепите **полные SHA** выбранных ревизий в сабмодулях или файле зависимостей продукта. Запишите исходные SHA для отката. Название ветки `feat/product-role-compat` историческое: актуальная вершина уже не включает старую аутентификацию.
+All modules must refer to the same copy of `svod-kernel`. For `svod/svod-plugin-auth`, this is `../svod-kernel`. Do not add a second copy through the registry or an external repository.
 
-| Репозитории | Ветка до слияния |
-|---|---|
-| `svod-kernel` | `feat/product-role-compat` |
-| `svod-host`, `svod-plugin-{cache-redis,catalog,eventbus,files-s3,jobs-pg}` | `feat/reusable-platform-services` |
-| `svod-plugin-auth` | `feat/shared-account-store`, не `feat/role-compat` |
-| `svod-plugin-{files,mdm,notifications,platform-api}` | `refactor/english-rust-identifiers` |
-| `svod-plugin-settings` | `feat/settings-storage-profile` |
-| `svod-plugin-{protocol,sdk,rbac,host,host-ui,graphql,history,event-notifications}` | `feat/modular-svod-v2` |
+Use Rust stable with edition 2024, Diesel 2.4, diesel-async 0.10, and `protoc` for gRPC. Update only the affected entries in the root `Cargo.lock`. Check Diesel versions and features, and run `cargo tree -i svod-kernel` and `cargo tree -d`.
 
-Разместите выбранные репозитории рядом, без вложенных копий `svod-kernel`. Пример: в `vendor/svod-plugin-auth/Cargo.toml` путь `../svod-kernel` должен вести в тот же `vendor/svod-kernel`, что и у хоста. Продукт подключает крейты через `path`. Прямые зависимости этого набора не требуют приватного Cargo registry. Дополнительные крейты продукта проверьте отдельно. Не подключайте `compat/v0.3` и не копируйте реализации в сервис.
+## 3. Rewrite registration
 
-Используйте Rust stable с edition 2024, Diesel 2.4, diesel-async 0.10 и `protoc` для gRPC. Обновите только затронутые записи Cargo.lock. Убедитесь через `cargo tree -i svod-kernel` и `cargo tree -d`, что у продукта одно ядро. Проверьте версии и фичи Diesel, включая `jiff`, `uuid`, `serde_json` при использовании соответствующих типов. До слияния зависимых PR не берите произвольные `main` разных репозиториев.
-
-## 3. Переписать регистрацию
-
-Пример порядка для сервиса с локальным входом, подписками и интеграциями. Сохраните `Product::role_model()`, доменную схему и необходимые плагины продукта. Если функция не нужна, исключайте модуль вместе с его потребителями. Не отключайте фактически используемый способ входа или второй фактор.
+Example order for a service with local login, subscriptions, and integrations. Preserve `Product::role_model()`, the domain schema, and the product's required plugins. If a function is not needed, exclude the module along with its consumers. Do not disable a login method or second factor that is actually in use.
 
 ```rust
 use svod_kernel::plugin::Plugin;
@@ -48,6 +36,7 @@ fn plugins(root: std::path::PathBuf) -> Vec<Box<dyn Plugin>> {
         Box::new(PasswordPlugin),
         Box::new(TotpPlugin),
         Box::new(svod_plugin_rbac::RbacPlugin::core()),
+        Box::new(svod_plugin_sse::SsePlugin),
         Box::new(svod_plugin_platform_api::PlatformApiPlugin),
         Box::new(svod_plugin_notifications::NotificationsPlugin::core()),
         Box::new(svod_plugin_event_notifications::EventNotifications),
@@ -57,44 +46,45 @@ fn plugins(root: std::path::PathBuf) -> Vec<Box<dyn Plugin>> {
 }
 ```
 
-Замените `product:events` отдельным каналом продукта и окружения. Один канал используют только реплики одного сервиса. `CacheRedisPlugin::optional()` подходит, только если сервис действительно работает без Redis. ASOC использует `required()`.
+Replace `product:events` with a separate channel for the product and environment. Only replicas of the same service use one channel. `CacheRedisPlugin::optional()` is suitable only if the service actually works without Redis. Use `CacheRedisPlugin::required()` if the service depends on Redis.
 
-| Старое подключение или вызов | Как переносить |
+| Old plugin or call | Migration approach |
 |---|---|
-| `AuthPlugin`, `local()`, `managed()` | `AuthPlugin::core()` и нужные `PasswordPlugin`, `TotpPlugin`, `GeoIpPlugin`, `OidcPlugin`, `ApiTokenPlugin`, `OAuthPlugin`. TOTP требует Password, OAuth требует API Tokens. |
-| Самостоятельный разбор JWT-cookie, `session_user`, `Session::encode/decode` | `CurrentUser` для сессии или Bearer. Только для серверной сессии берите `SessionUser` из extensions. Не подставляйте логин вместо UID. Хост должен подключить `SessionLayer` и его CORS-заголовки. |
-| `RbacPlugin`, `Roles`, `Hybrid`, `Scoped`, `SVOD_RBAC_MODE` | Только `RbacPlugin::core()`. Внешние группы и ограничители областей подключайте явно после основного модуля. |
-| `SettingsPlugin`, `storage_only()`, глобальные env-обработчики | `SettingsPlugin::core()`, отдельно `SettingsEnvPlugin` для env и `SettingsAdminPlugin` для HTTP-управления. Обновляйте через `SettingsRuntime::update/reload`. Проверьте значения SMTP, OIDC, ESB и MDM после запуска. |
-| `CatalogPlugin`, сводный `PluginApi` | `CatalogPlugin::core()` плюс выбранные `CatalogModerationPlugin`, `CatalogRequestsPlugin`, `CatalogNotesPlugin`, `CatalogArtifactsPlugin`. Для описания активных маршрутов используйте `PluginRegistry::enabled_openapi()`. |
-| `FilesPlugin` | `FilesPlugin::core()` с `FILES_ROOT` либо портом `BlobStore`. Для отдельного хранилища сначала зарегистрируйте именованный backend, затем `FilesPlugin::with_store("media")`. Для S3/RustFS используйте `FilesS3Plugin`. |
-| `MdmPlugin`, глобальные `init`, `drain_queued` | `MdmPlugin::core()`, затем `MdmEsbPlugin` или `MdmJsonSourcePlugin::new(path)`. Обработку очереди запускает реестр. |
-| `NotificationsPlugin` | `NotificationsPlugin::core()` плюс выбранные `WebPushNotificationsPlugin`, `EmailNotificationsPlugin` с `Mailer`, `TelegramNotificationsPlugin::new(token, chat_ids)`. Для персональных правил отдельно `EventNotifications`. Свой `NotificationRepo` реализует `insert_once` и операции `*_for(uid, login)`. |
-| `EventBusPlugin`, `.with_outbox()` | `JobsPgPlugin` и `EventBusPlugin::with_channel(...)`. Собственная шина возвращает `&dyn EventRouter` без `Option`. Очередь реализует `enqueue_in_transaction` на переданном соединении и `wake_after_commit`. Для периодических заданий отдельно `JobSchedulerPlugin`. |
-| `PluginHost::new(root)` | `PluginHost::core(root)` требует Session, RBAC, Jobs PG и EventBus. `ObjectStoreGateway` и `PluginHostUi::new(project_css)` подключайте отдельно. Удалите `Product::live_openapi`: хост сам подключает порт `LiveOpenApi` с правами пользователя. |
-| Произвольные строки действий RBAC | Объявите действия в `Plugin::permissions()` или `permissions` динамического манифеста. Проверьте прежние назначения по `GET /api/v1/rbac/permissions` и `GET /api/v1/rbac/policy`. Старые назначения для незарегистрированных ключей не действуют, но возобновятся при регистрации. Для литералов `Query` укажите `required_permissions`. |
-| История и GraphQL | `HistoryPlugin::core()` и `GraphqlPlugin` после хоста. Для архива, BlobStore и статических источников используйте `HistoryArchivePlugin`, `HistoryBlobStoragePlugin` и `GraphqlSourcesPlugin::new` только при необходимости. |
+| SSE inside `PlatformApiPlugin` | Add `svod-plugin-sse` and register `SsePlugin` after EventBus, Auth, and RBAC. The `/api/v1/events` path and `onmessage` remain unchanged. Handle `reset` by rereading the data. For custom events, use `Event::broadcast` or `Event::admin`: they assign the UUID before sending through Redis. |
+| `AuthPlugin`, `local()`, `managed()` | `AuthPlugin::core()` and the required `PasswordPlugin`, `TotpPlugin`, `GeoIpPlugin`, `OidcPlugin`, `ApiTokenPlugin`, `OAuthPlugin`. TOTP requires Password; OAuth requires API Tokens. |
+| Custom JWT-cookie parsing, `session_user`, `Session::encode/decode` | Use `CurrentUser` for the session or Bearer. For a server session only, get `SessionUser` from extensions. Do not substitute the login for the UID. The host must add `SessionLayer` and its CORS headers. |
+| `RbacPlugin`, `Roles`, `Hybrid`, `Scoped`, `SVOD_RBAC_MODE` | Only `RbacPlugin::core()`. Add external groups and scope restrictions explicitly after the main module. |
+| `SettingsPlugin`, `storage_only()`, global env handlers | `SettingsPlugin::core()`, with `SettingsEnvPlugin` separately for env and `SettingsAdminPlugin` for HTTP management. Update via `SettingsRuntime::update/reload`. Check SMTP, OIDC, ESB, and MDM values after startup. |
+| `CatalogPlugin`, consolidated `PluginApi` | `CatalogPlugin::core()` plus the selected `CatalogModerationPlugin`, `CatalogRequestsPlugin`, `CatalogNotesPlugin`, `CatalogArtifactsPlugin`. To describe active routes, use `PluginRegistry::enabled_openapi()`. |
+| `FilesPlugin` | `FilesPlugin::core()` with `FILES_ROOT` or a `BlobStore` port. For separate storage, first register a named backend, then use `FilesPlugin::with_store("media")`. For S3/RustFS, use `FilesS3Plugin`. |
+| `MdmPlugin`, global `init`, `drain_queued` | `MdmPlugin::core()`, then `MdmEsbPlugin` or `MdmJsonSourcePlugin::new(path)`. The registry starts queue processing. |
+| `NotificationsPlugin` | `NotificationsPlugin::core()` plus the selected `WebPushNotificationsPlugin`, `EmailNotificationsPlugin` with `Mailer`, `TelegramNotificationsPlugin::new(token, chat_ids)`. For personal rules, use `EventNotifications` separately. A custom `NotificationRepo` implements `insert_once` and `*_for(uid, login)` operations. |
+| `EventBusPlugin`, `.with_outbox()` | `JobsPgPlugin` and `EventBusPlugin::with_channel(...)`. A custom bus returns `&dyn EventRouter` without `Option`. The queue implements `enqueue_in_transaction` on the provided connection and `wake_after_commit`. For scheduled jobs, use `JobSchedulerPlugin` separately. |
+| `PluginHost::new(root)` | `PluginHost::core(root)` requires Session, RBAC, Jobs PG, and EventBus. Connect `ObjectStoreGateway` and `PluginHostUi::new(project_css)` separately. Remove `Product::live_openapi`: the host connects the `LiveOpenApi` port with user permissions itself. |
+| Arbitrary RBAC action strings | Declare actions in `Plugin::permissions()` or the dynamic manifest's `permissions`. Check existing grants with `GET /api/v1/rbac/permissions` and `GET /api/v1/rbac/policy`. Old grants for unregistered keys are inactive, but resume when the keys are registered. For `Query` literals, specify `required_permissions`. |
+| History and GraphQL | `HistoryPlugin::core()` and `GraphqlPlugin` after the host. Use `HistoryArchivePlugin`, `HistoryBlobStoragePlugin`, and `GraphqlSourcesPlugin::new` for archives, BlobStore, and static sources only when needed. |
 
-## 4. Перенести учётные записи и права
+## 4. Migrate accounts and permissions|
 
-1. На изолированной копии PostgreSQL снимите число пользователей по источникам, UUID, роли и активность. Проверьте, что есть действующий локальный администратор с возможностью `admin`. Сохраните хеши паролей, TOTP и существующие ID. Не рассчитывайте на `BOOTSTRAP_ADMIN_*`: за создание первого администратора отвечает продукт. Не добавляйте пароль по умолчанию.
-2. Задайте общий `AUTH_SECRET` не короче 32 байт через хранилище секретов. Откройте трафик только после миграций всех включённых модулей. Для OIDC перед первым входом привяжите проверенные пары `(issuer, sub)` к UUID прежних OIDC-аккаунтов в `auth_oidc_subjects`. Не связывайте по почте. Для OIDC Bearer проверьте `OIDC_BEARER_AUDIENCE`. Передавайте состояние приложения в `oidc::enabled`, `auto_redirect_enabled`, `reconfigure`.
-3. Перевыпустите API-токены с `legacy=true` и токены встроенных аккаунтов без UUID. Они больше не дают доступа. Сохраните историю. JWT-cookie больше не устанавливает личность, пользователям нужен повторный вход. Проверяйте `GET /api/v1/auth/providers`, затем `/api/v1/me`. Для изменяющих запросов с сессией берите свежий `X-CSRF-Token` из cookie `svod_csrf`. Выход через `POST /api/v1/auth/logout` или `POST /api/v1/auth/oidc/logout`. Проверьте вызовы из iframe и доверенные источники CORS.
-4. Сопоставьте доменные роли и операции по сущностям с `RoleModel`. Не заменяйте ими доступ к интеграциям. Для действий в области ресурса используйте `authorize`, для списков `allowed_scopes`. Администратор продукта имеет полный доступ при подключённом RBAC. Обычный пользователь без назначения не видит ресурс. Сервисная роль плагина не наследует права инициатора.
-5. Сохраните исходный `GET /api/v1/rbac/policy`, если он есть. После миграций создайте роль через `PUT /api/v1/rbac/roles/reader`. Пример двух отдельных `POST /api/v1/rbac/grants` для доступа к одному ресурсу:
+1. On an isolated PostgreSQL copy, record the number of users by source, UUIDs, roles, and activity. Verify that there is an active local administrator with the `admin` capability. Preserve password hashes, TOTP, and existing IDs. Do not rely on `BOOTSTRAP_ADMIN_*`: the application is responsible for creating the first administrator. Do not add a default password.|
+2. Set a shared `AUTH_SECRET` of at least 32 bytes through a secrets store. Expose traffic only after migrations for all enabled modules are complete. For OIDC, before the first login, bind verified `(issuer, sub)` pairs to the UUIDs of existing OIDC accounts in `auth_oidc_subjects`. Do not link by email. For OIDC Bearer, verify `OIDC_BEARER_AUDIENCE`. Pass application state to `oidc::enabled`, `auto_redirect_enabled`, `reconfigure`.|
+3. Reissue API tokens with `legacy=true` and tokens for built-in accounts without UUIDs. They no longer grant access. Preserve history. JWT cookies no longer establish identity; users must log in again. Check `GET /api/v1/auth/providers`, then `/api/v1/me`. For session-based modifying requests, get a fresh `X-CSRF-Token` from the `svod_csrf` cookie. Log out with `POST /api/v1/auth/logout` or `POST /api/v1/auth/oidc/logout`. Check calls from iframes and trusted CORS origins.|
+4. Map domain roles and operations on entities to `RoleModel`. Do not use them to replace integration access. Use `authorize` for resource-scoped actions and `allowed_scopes` for lists. The application administrator has full access when RBAC is connected. An ordinary user without a grant cannot see the resource. A plugin service role does not inherit the initiating user's permissions.|
+5. Save the original `GET /api/v1/rbac/policy`, if present. After migrations, create a role with `PUT /api/v1/rbac/roles/reader`. Example of two separate `POST /api/v1/rbac/grants` requests to access one resource:|
 
 ```json
 {"kind":"permission","role":"reader","action":"queries.execute","scope":"catalog"}
 ```
 
 ```json
-{"kind":"user_role","role":"reader","uid":"UUID пользователя из БД"}
+{"kind":"user_role","role":"reader","uid":"user UUID from the database"}|
 ```
 
-Подставьте фактический ID подключения и UID. Для групп используйте `membership` и `group_role`. Сверьте итоговый `policy` с картой доступа. Для отзыва передайте ровно соответствующую запись в `POST /api/v1/rbac/revocations`.
+Substitute the actual connection ID and UID. For groups, use `membership` and `group_role`. Compare the resulting `policy` with the access map. To revoke access, pass the exact corresponding record to `POST /api/v1/rbac/revocations`.
 
-## 5. Остановить старые задания и обновить интеграции
+## 5. Stop old jobs and update integrations
 
-До переключения остановите производителей. Дождитесь обработки старых заданий, включая отложенные и неуспешные. Если в продукте есть эти очереди, проверьте:
+Stop producers before switching. Wait for old jobs to be processed, including delayed and failed jobs. If the application has these queues, check:
 
 ```sql
 SELECT kind, attempts, count(*) FROM jobs
@@ -102,14 +92,15 @@ WHERE kind IN ('plugin-host.dispatch', 'eventbus.deliver', 'notifications.email'
 GROUP BY kind, attempts;
 ```
 
-Разберите ошибки старыми воркерами, не очищайте таблицу. У старых `plugin-host.dispatch` есть поле `route`, новый воркер отклоняет такой формат. Старая почтовая задача без `card` не читается. Не смешивайте воркеры разных версий. Снимите проверяемую резервную копию БД и каталога пакетов после остановки записи.
+Resolve errors with the old workers; do not clear the table. Old `plugin-host.dispatch` entries have a `route` field, which the new worker rejects. An old mail job without `card` cannot be read. Do not mix workers of different versions. Take a verifiable backup of the database and package directory after stopping writes.
 
-- Пересоберите хост и все динамические плагины с `svod_plugin_protocol::v2`, `asoc.plugin.v2` и новой версией SDK. Не меняйте HTTP-префикс `/api/v1`. Не редактируйте сгенерированный код. Поднимите semver каждого пакета, обновите `requires`. Одной правки `protocol` недостаточно.
-- Перенесите `services.publishes/subscribes` на верхний уровень `events`. В `services` остаются `requires`, `consumes`, `commands`, `jobs`, `storage`. Пример фрагмента манифеста:
+- Apply the RBAC, directory and event notification migrations before restarting workers. The second migration in each module renames its existing tables in place. Do not run old workers against the renamed tables.
+- Rebuild the host and all dynamic plugins with `svod_plugin_protocol::v3`, `svod.plugin.v3`, and the matching SDK. The socket variables are `SVOD_PLUGIN_SOCKET` and `SVOD_HOST_SOCKET`; the callback metadata key is `x-svod-call`. The v3 host rejects v2 manifests. Keep the HTTP prefix `/api/v1`. Bump each package version and update `requires`. Changing only `protocol` is not enough.
+- Move `services.publishes/subscribes` to the top-level `events`. `services` retains `requires`, `consumes`, `commands`, `jobs`, `storage`. Example manifest fragment:
 
 ```json
 {
-  "protocol": 2,
+  "protocol": 3,
   "events": {
     "publishes": [{"type":"record.changed","version":1,"schema":{"type":"object","required":["id"],"properties":{"id":{"type":"string"}}}}],
     "subscribes": [{"source":"svod.auth","type":"user.created","version":1,"handler":"on_user_created"}]
@@ -117,16 +108,16 @@ GROUP BY kind, attempts;
 }
 ```
 
-- `HandlerList.topics` содержит имена обработчиков. Проверяйте `Delivery.topic`, `version`, `name` и учитывайте повтор `Delivery.id`. Вместо `publish` вызывайте `publish_event(name, version, idempotency_key, payload)`. Для одного логического события ключ неизменен. Одинаковый ключ с другими данными даёт конфликт. При изменении схемы увеличьте версию события.
-- Запустите обновлённый хост без пользовательского трафика. Старый пакет не запустится. Для существующих подключений используйте `POST /api/v1/plugin-host/connections/{id}/update` с новой `version` сначала для поставщиков, затем для потребителей. Оставьте неизменённые старые файлы для проверки контрольных сумм. Не пересоздавайте подключения: это сменит UUID, видимость хранилища и права.
-- Для UID `plugin:<UUID установки>` назначьте `events.subscribe` на каждый источник и `events.publish` на своё подключение для публикации из обработчика. Даже подписка плагина на себя требует разрешения. Проверьте `GET /api/v1/events/definitions`. Не передавайте содержимое приватных событий в SSE.
-- Outbox фиксирует публикацию, маршруты и задания вместе. Отдельная запись бизнес-объекта не становится автоматически частью этой транзакции. При отказе публикации `user.created` или `object.created` сверяйте данные с источником. Сбой после обработки до подтверждения может вызвать повтор.
+- `HandlerList.topics` contains handler names. Check `Delivery.topic`, `version`, `name`, and account for repeated `Delivery.id`. Call `publish_event(name, version, idempotency_key, payload)` instead of `publish`. The key stays unchanged for the same logical event. The same key with different data causes a conflict. Increment the event version when the schema changes.
+- Start the updated host without user traffic. An old package will not start. For existing connections, use `POST /api/v1/plugin-host/connections/{id}/update` with the new `version`, first for providers, then for consumers. Keep unchanged old files for checksum verification. Do not recreate connections: this changes the UUID, storage visibility, and permissions.
+- For UID `plugin:<installation UUID>`, assign `events.subscribe` for each source and `events.publish` on its own connection for publishing from a handler. Even a plugin subscribing to itself requires permission. Check `GET /api/v1/events/definitions`. Do not pass private event contents through SSE.
+- The outbox commits publications, routes, and jobs together. A separate business-object write does not automatically become part of this transaction. If publishing `user.created` or `object.created` fails, reconcile the data with the source. A failure after processing but before acknowledgment can cause a repeat.
 
-## 6. Условия приёмки PR продукта
+## 6. Acceptance criteria for the application's MR
 
-- Запустите команды сборки и проверок из репозитория сервиса. Для Cargo проверьте `cargo fmt --check`, `cargo check --locked --all-targets` и целевые тесты с изолированной PostgreSQL. Приведите команды, SHA, результаты и пропущенные сценарии.
-- Проверьте вход каждого включённого провайдера, отказ старой cookie, отказ записи без CSRF, выход, отзыв сессии и вход администратора при отключённом OIDC. Протестируйте пользователя до назначения, после назначения и после отзыва, отдельно чужой ресурс. Сверьте права REST, Swagger и вложенного GraphQL.
-- Сравните UUID, количество объектов и версий, файлы и назначения с копией до перехода. Повторно запустите миграции. Убедитесь, что отсутствующие расширения не публикуют маршруты, а действующие клиенты находят нужные операции. Проверьте установку и обновление пакета, отказ v1, повтор события, отзыв подписки, перезапуск воркера и отсутствие дубликатов персонального уведомления.
-- Сформируйте для владельца список изменённых настроек, остановок, действий с учётными записями и расхождений. При расхождении UUID, прав или недоставленных заданиях остановите перенос. Не разрешайте трафик до решения владельца.
+- Run the build and check commands from the service repository. For Cargo, check `cargo fmt --check`, `cargo check --locked --all-targets`, and targeted tests with isolated PostgreSQL. Provide the commands, SHA, results, and skipped scenarios.
+- Check login through each enabled provider, rejection of an old cookie, rejection of writes without CSRF, logout, session revocation, and administrator login with OIDC disabled. Test a user before assignment, after assignment, and after revocation, plus a separate test for another user's resource. Compare REST, Swagger, and nested GraphQL permissions.
+- Compare UUIDs, object and version counts, files, and assignments with the pre-migration backup. Run migrations again. Ensure missing extensions do not publish routes and active clients can find the required operations. Check package installation and update, v1 rejection, event replay, subscription revocation, worker restart, and no duplicate personal notifications.
+- Prepare a list for the owner of changed settings, downtime, account actions, and discrepancies. If UUIDs or permissions differ, or jobs were not delivered, stop the migration. Do not allow traffic until the owner decides.
 
-Откат до возобновления записи: остановить новый сервис и воркеры, восстановить согласованные БД, пакеты, конфигурацию и прежние SHA. Сменить секрет сессий при возврате на JWT, чтобы прежние cookie не стали действительными. После появления новых записей сначала согласовать их перенос: восстановление старого снимка поверх рабочей БД потеряет изменения. Операция отката пакета в хосте v2 не запускает gRPC v1.
+Rollback before resuming writes: stop the new service and workers, restore the consistent database, packages, configuration, and previous SHAs. When reverting to JWT, change the session secret so previous cookies do not become valid. If new writes have occurred, first agree on how to migrate them: restoring an old snapshot over the live database will lose changes. A package rollback in the v3 host cannot launch a v2 binary.

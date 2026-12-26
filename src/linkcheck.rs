@@ -1,48 +1,49 @@
-//! Порт проверки доступности артефактов-ссылок.
+//! Port for checking the availability of link artifacts.
 //!
-//! Ядро описывает, ЧТО значит «ссылка доступна», но не ходит в сеть само:
-//! реализация (плагин `linkcheck`) тянет HTTP-клиент со стеком TLS, а проекту,
-//! где артефакты — файлы, а не ссылки, всё это не нужно. Раньше реализация
-//! лежала здесь, и reqwest+rustls компилировались в любом проекте платформы.
+//! The kernel defines WHAT it means for a link to be “available,” but does not make network
+//! requests itself: the implementation (the `linkcheck` plugin) brings in an HTTP client with a TLS
+//! stack, which a project whose artifacts are files rather than links doesn't need. The
+//! implementation used to live here, which meant reqwest+rustls were compiled into every platform
+//! project.
 use serde::Serialize;
 
-/// Статус доступности ссылки.
+/// Link availability status.
 #[derive(Debug, Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LinkHealth {
-    /// Ответ получен, код 2xx/3xx.
+    /// Response received with a 2xx/3xx status code.
     Ok,
-    /// Ответ получен, код ошибки.
+    /// Response received with an error status code.
     Broken,
-    /// Хост не отвечает или не резолвится.
+    /// Host is not responding or cannot be resolved.
     Unreachable,
-    /// Не уложились в таймаут.
+    /// Timed out.
     Timeout,
-    /// Адрес запрещён политикой (приватная сеть, чужая схема) — см. SSRF.
+    /// Address forbidden by policy (private network, unsupported scheme)—see SSRF.
     Blocked,
 }
 
-/// Результат проверки одной ссылки.
+/// Result of checking a single link.
 #[derive(Debug, Clone, Copy, Serialize)]
 pub struct LinkCheck {
     pub status: LinkHealth,
-    /// HTTP-код, если ответ получен.
+    /// HTTP status code, if a response was received.
     pub http_code: Option<u16>,
 }
 
 #[async_trait::async_trait]
 pub trait LinkChecker: Send + Sync {
-    /// Включена ли проверка (`DISABLE_LINK_CHECK` у реализации).
+    /// Whether checking is enabled (`DISABLE_LINK_CHECK` in the implementation).
     fn enabled(&self) -> bool;
 
-    /// Проверить один URL. Реализация обязана защищаться от SSRF: пользователь
-    /// задаёт URL, а ходит по нему сервер.
+    /// Check a single URL. The implementation must protect against SSRF: the user supplies the URL,
+    /// but the server makes the request.
     async fn check_url(&self, url: &str) -> LinkCheck;
 }
 
 crate::port!(dyn LinkChecker, "LinkCheck");
 
-/// Включена ли проверка ссылок в приложении (плагин может быть не подключён).
+/// Whether link checking is enabled in the application (the plugin may not be connected).
 pub fn enabled(p: &crate::AppState) -> bool {
     p.get::<dyn LinkChecker>().is_some_and(|c| c.enabled())
 }

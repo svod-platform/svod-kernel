@@ -1,10 +1,11 @@
-//! Шина событий для live-updates (SSE).
+//! Event bus for live updates (SSE).
 //!
-//! SSE-подписчики всегда читают из локального broadcast. Источник событий:
-//! - **single-instance** (без `REDIS_URL`): `publish` пишет прямо в локальный broadcast;
-//! - **multi-instance/autoscaling** (`REDIS_URL` задан): `publish` шлёт в Redis
-//!   pub/sub, а фоновый подписчик в каждом поде переносит сообщения из Redis в
-//!   локальный broadcast. Так события одного пода доходят до SSE-клиентов всех подов.
+//! SSE subscribers always read from the local broadcast channel. Event source:
+//! - **single-instance** (no `REDIS_URL`): `publish` writes directly to the local broadcast
+//!   channel;
+//! - **multi-instance/autoscaling** (`REDIS_URL` is set): `publish` sends to Redis
+//!   pub/sub, and a background subscriber in each pod forwards messages from Redis to the local
+//!   broadcast channel. This delivers events from one pod to SSE clients on all pods.
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
@@ -13,7 +14,12 @@ use uuid::Uuid;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Event {
-    /// Тип события: object.created, version.status, …
+    /// One ID across all replicas, regardless of recipient count.
+    #[serde(default = "Uuid::new_v4")]
+    pub event_id: Uuid,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<EventOrigin>,
+    /// Event type: object.created, version.status, …
     pub kind: String,
     pub object_id: Uuid,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -22,22 +28,50 @@ pub struct Event {
     pub message: String,
     pub actor: String,
     pub occurred_at: String,
-    /// Кому персональное уведомление — по ролям (например, ["moderator","admin"]).
+    /// Recipients of a personal notification, by role (for example, ["moderator","admin"]).
     #[serde(default)]
     pub audience_roles: Vec<String>,
-    /// Кому персональное уведомление — по логинам (владельцы объекта).
+    /// Recipients of a personal notification, by login (object owners).
     #[serde(default)]
     pub audience_users: Vec<String>,
-    /// ЧТО именно произошло внутри объекта: сообщение форума, запись обсуждения.
-    /// `object_id` указывает на контейнер (канал, задачу), и по нему человек
-    /// попадал в конец переписки и искал нужное глазами. Якорь позволяет
-    /// привести его ровно туда, куда звали.
+    /// WHAT exactly happened inside the object: a forum message, a discussion entry. `object_id`
+    /// points to the container (channel, task), which used to take the person to the end of the
+    /// conversation to search for the relevant item. The anchor takes them directly to the place
+    /// they were invited to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anchor: Option<Uuid>,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EventOrigin {
+    pub source: String,
+    pub instance: Option<Uuid>,
+    pub topic: String,
+    pub version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recipient_uid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recipient_group: Option<String>,
+}
+
+/// Object and version permissions are determined by the data owner, including on redelivery.
+#[async_trait::async_trait]
+pub trait LiveObjectAccess: Send + Sync {
+    async fn visible(
+        &self,
+        user: &crate::domain::access::AuthUser,
+        object: Uuid,
+        version: Option<Uuid>,
+    ) -> crate::error::ApiResult<bool>;
+}
+crate::port!(dyn LiveObjectAccess, "LiveObjectAccess");
+
+/// Local control signal: subscribers must discard cursors from before a bridge interruption.
+pub const LIVE_GAP: &str = "svod.live-gap";
+
 impl Event {
-    /// Конструктор для live-обновления без персональной адресации.
+    /// Builder for a live update without personal addressing.
     pub fn broadcast(
         kind: &str,
         object_id: Uuid,
@@ -47,6 +81,8 @@ impl Event {
         occurred_at: String,
     ) -> Self {
         Event {
+            event_id: Uuid::new_v4(),
+            origin: None,
             kind: kind.into(),
             object_id,
             version_id: None,
@@ -60,13 +96,14 @@ impl Event {
         }
     }
 
-    /// Событие про админскую сущность (пользователь, настройки, справочник) —
-    /// объекта каталога у него нет, поэтому `object_id` = nil. `subject` кладём
-    /// в `code`: для `user.changed` это ЛОГИН затронутого пользователя (фронт по
-    /// нему перечитывает `/me`, если сменили роль текущему), для настроек/
-    /// справочников — метка сущности. Различается по `kind`.
+    /// An event about an admin entity (user, settings, catalog) has no catalog object, so
+    /// `object_id` = nil. Store `subject` in `code`: for `user.changed`, this is the affected
+    /// user's LOGIN (the frontend rereads `/me` if the current user's role changed); for
+    /// settings/catalog entries, it is the entity label. Distinguish them by `kind`.
     pub fn admin(kind: &str, subject: String, actor: String, occurred_at: String) -> Self {
         Event {
+            event_id: Uuid::new_v4(),
+            origin: None,
             kind: kind.into(),
             object_id: Uuid::nil(),
             version_id: None,
@@ -81,43 +118,41 @@ impl Event {
     }
 }
 
-/// Шина событий приложения: живые обновления (SSE) и материализация
-/// уведомлений.
+/// Application event bus: live updates (SSE) and notification materialization.
 ///
-/// Ядро описывает контракт, но не транспорт: локальный broadcast и Redis
-/// pub/sub — одна из реализаций (плагин `eventbus`). Раньше она лежала здесь, и
-/// redis-клиент компилировался в любом проекте платформы, даже там, где под
-/// один и никакого Redis нет.
+/// The core defines the contract, not the transport: local broadcast and Redis pub/sub are one
+/// implementation (the `eventbus` plugin). It used to live here, causing the Redis client to be
+/// compiled into every project on the platform, even those running only one instance with no Redis.
 pub trait EventBus: Send + Sync {
     /// Private publications use the durable router and never go to SSE.
     fn router(&self) -> &dyn EventRouter;
 
-    /// Опубликовать событие (живые обновления).
+    /// Publish an event (live updates).
     fn publish(&self, e: Event);
 
-    /// Подписаться на поток событий.
+    /// Subscribe to the event stream.
     fn subscribe(&self) -> broadcast::Receiver<Event>;
 
-    /// Зарегистрировать материализацию события в персональные уведомления.
+    /// Register event materialization as personal notifications.
     ///
-    /// `publish` — это live-updates; персональные уведомления адресуются
-    /// отдельно, и знает про них плагин уведомлений.
+    /// `publish` is for live updates; personal notifications are addressed separately, and the
+    /// notification plugin handles them.
     fn set_notifier(&self, f: Notifier);
 
-    /// Материализовать событие в уведомления адресатам.
+    /// Materialize an event into notifications for its recipients.
     fn notify<'a>(&'a self, ev: &'a Event, actor_sub: &'a str) -> NotifyFuture<'a>;
 }
 
 crate::port!(dyn EventBus, "EventBus");
 
-/// Опубликовать событие в шине приложения (без шины — молча ничего).
+/// Publish an event to the application bus (if there is no bus, do nothing silently).
 pub fn publish(p: &crate::AppState, e: Event) {
     if let Some(bus) = p.get::<dyn EventBus>() {
         bus.publish(e);
     }
 }
 
-/// Материализовать уведомления в приложении.
+/// Materialize notifications in the application.
 pub async fn notify(p: &crate::AppState, ev: &Event, actor_sub: &str) {
     if let Some(bus) = p.get::<dyn EventBus>() {
         bus.notify(ev, actor_sub).await;
@@ -126,7 +161,7 @@ pub async fn notify(p: &crate::AppState, ev: &Event, actor_sub: &str) {
 
 pub type NotifyFuture<'a> = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>>;
 
-/// Обработчик материализации: (событие, логин инициатора) → работа.
+/// Materialization handler: (event, initiator login) → work.
 pub type Notifier = Box<dyn for<'a> Fn(&'a Event, &'a str) -> NotifyFuture<'a> + Send + Sync>;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -165,6 +200,12 @@ pub trait EventModule: Send + Sync {
         Vec::new()
     }
 
+    fn has_origin(&self, state: &crate::AppState, origin: &EventOrigin) -> bool {
+        self.definitions(state)
+            .iter()
+            .any(|d| d.matches_origin(origin))
+    }
+
     fn definition(&self, state: &crate::AppState, event: &Publication) -> Option<EventDefinition> {
         self.definitions(state)
             .into_iter()
@@ -192,6 +233,11 @@ pub trait EventRouter: Send + Sync {
     fn declare(&self, definition: EventDefinition);
     fn register(&self, module: std::sync::Arc<dyn EventModule>);
     fn definitions(&self, state: &crate::AppState) -> Vec<EventDefinition>;
+    fn has_origin(&self, state: &crate::AppState, origin: &EventOrigin) -> bool {
+        self.definitions(state)
+            .iter()
+            .any(|d| d.matches_origin(origin))
+    }
     async fn publish(
         &self,
         state: &crate::AppState,
@@ -200,6 +246,13 @@ pub trait EventRouter: Send + Sync {
 }
 
 impl EventDefinition {
+    pub fn matches_origin(&self, origin: &EventOrigin) -> bool {
+        self.source == origin.source
+            && self.instance == origin.instance
+            && self.topic == origin.topic
+            && self.version == origin.version
+    }
+
     pub fn matches(&self, event: &Publication) -> bool {
         self.source == event.source
             && self.instance == event.instance

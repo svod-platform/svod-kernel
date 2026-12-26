@@ -1,42 +1,36 @@
-//! Роли и возможности (фаза 6, шаг 6).
+//! Roles and capabilities.
 //!
-//! Раньше роли были жёстким перечислением в ядре: `Guest`/`Reader`/`Author`/
-//! `Moderator`/`Admin`. Это ровно тот случай, из-за которого новый проект правит
-//! общий код: у Репозитория данных роли другие, а депонент — вообще отдельная
-//! сущность, а не роль.
-//!
-//! Теперь ядро знает только МЕХАНИЗМ: роль — строковый идентификатор, у роли есть
-//! набор возможностей и уровень допуска. Проект задаёт роли в
-//! [`Product::role_model`](crate::product::Product::role_model). Плагины
-//! проверяют возможности через [`AuthUser::can`](crate::domain::access::AuthUser::can).
+//! The application defines role identifiers, their capabilities, and access levels in
+//! [`Product::role_model`](crate::product::Product::role_model). Plugins check capabilities through
+//! [`AuthUser::can`](crate::domain::access::AuthUser::can).
 
-/// Возможности, общие для любого проекта платформы.
+/// Capabilities shared by every project on the platform.
 pub mod caps {
-    /// Администрирование платформы: настройки, учётки, интеграции, справочники.
+    /// Platform administration: settings, accounts, integrations, and reference data.
     pub const ADMIN: &str = "admin";
 }
 
-/// Описание роли: идентификатор, метки, возможности, уровень допуска.
+/// Role description: identifier, labels, capabilities, and access level.
 #[derive(Clone, Debug)]
 pub struct RoleDef {
-    /// Машинный идентификатор — он же едет в JWT и DTO (`author`, `moderator`, …).
+    /// Machine identifier, also used in JWTs and DTOs (`author`, `moderator`, …).
     pub id: &'static str,
     pub label_ru: &'static str,
     pub label_en: &'static str,
-    /// Что роли разрешено (`admin`, `object.create`, …).
+    /// What the role is allowed to do (`admin`, `object.create`, …).
     pub caps: &'static [&'static str],
-    /// Уровень допуска к содержимому: больше — видно больше. Смысл шкалы задаёт
-    /// проект; каталог сравнивает её со своей шкалой видимости.
+    /// Access level for content: higher means more is visible. The project defines the scale; the
+    /// catalog compares it with its own visibility scale.
     pub clearance: u8,
 }
 
-/// Модель ролей проекта.
+/// Project role model.
 #[derive(Clone, Debug)]
 pub struct RoleModel {
     pub roles: Vec<RoleDef>,
-    /// Роль неаутентифицированного посетителя.
+    /// Role for unauthenticated visitors.
     pub anonymous: &'static str,
-    /// Роль по умолчанию для нового пользователя.
+    /// Default role for a new user.
     pub default: &'static str,
 }
 
@@ -45,12 +39,12 @@ impl RoleModel {
         self.roles.iter().find(|r| r.id == id)
     }
 
-    /// Разрешена ли роли эта возможность.
+    /// Whether the role has this capability.
     pub fn has_cap(&self, role_id: &str, cap: &str) -> bool {
         self.role(role_id).is_some_and(|r| r.caps.contains(&cap))
     }
 
-    /// Известна ли роль модели и назначаема ли она (гость — не назначается).
+    /// Whether the role is known to the model and can be assigned (guest cannot be assigned).
     pub fn assignable(&self, role_id: &str) -> bool {
         role_id != self.anonymous && self.role(role_id).is_some()
     }

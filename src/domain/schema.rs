@@ -1,76 +1,70 @@
-//! Схема объекта: описание продуктовых полей ДАННЫМИ (фаза 4, шаг 1).
+//! Application object schema.
 //!
-//! Продукт (реестр ИИ, позже — публикации) регистрирует свою [`ObjectSchema`] —
-//! набор [`FieldDescriptor`] (имя/тип/группа/обязательность/переводимость/метки).
-//! Пока это МЕТАДАННЫЕ поверх существующих типизированных полей `CardVersion`:
-//! их отдаёт эндпоинт `/schema`, а движок (валидация из схемы, JSONB-хранение,
-//! динамическая форма) подключается на следующих шагах. Имена полей — camelCase,
-//! совпадают с ключами `translations`/DTO.
+//! [`ObjectSchema`] describes field types and groups. For each field, [`FieldDescriptor`] defines
+//! its name, type, requiredness, and translation rules. Field names match DTO keys and
+//! `translations`.
 
 use serde::Serialize;
 use utoipa::ToSchema;
 
-/// Тип поля — определяет компонент ввода и формат значения.
+/// Field type — determines the input component and value format.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum FieldKind {
-    /// Однострочный текст.
+    /// Single-line text.
     Text,
-    /// Многострочный текст (свободное описание).
+    /// Multiline text (free-form description).
     TextArea,
-    /// Флажок (да/нет).
+    /// Checkbox (yes/no).
     Bool,
-    /// Дата.
+    /// Date.
     Date,
-    /// Список строк (теги/значения через запятую).
+    /// List of strings (tags/values separated by commas).
     List,
-    /// Выбор из фиксированного набора (`enum_options`).
+    /// Selection from a fixed set (`enum_options`).
     Enum,
-    /// Значение из справочника (`reference_kind`).
+    /// Value from a catalog (`reference_kind`).
     Reference,
 }
 
-/// Описание одного поля версии объекта.
+/// Description of one field in an object version.
 #[derive(Clone, Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct FieldDescriptor {
-    /// Имя поля (camelCase) — ключ в `translations`/DTO/будущем JSONB `data`.
+    /// Field name in camelCase, shared by the DTO, `translations`, and JSONB `data`.
     pub name: &'static str,
     pub kind: FieldKind,
-    /// Семантическая группа (для вёрстки формы), напр. `application`/`data`/`model`.
+    /// Form field group, for example `data`.
     pub group: &'static str,
-    /// Идентификаторы типов объекта, для которых поле ОБЯЗАТЕЛЬНО (пусто — необязательное).
+    /// Object type IDs for which the field is REQUIRED (empty means optional).
     pub required_for: Vec<&'static str>,
-    /// Показывать поле только для этих типов объекта (пусто — для всех).
+    /// Show the field only for these object types (empty means all).
     pub only_for: Vec<&'static str>,
-    /// Свободнотекстовое переводимое поле (при двуязычной карточке нужен EN).
+    /// Translatable free-text field (required in EN for a bilingual record).
     pub translatable: bool,
     pub label_ru: &'static str,
-    /// Английская метка (заполняется на шаге динамической формы; пока может быть пустой).
+    /// English label (set in the dynamic form step; may be empty for now).
     pub label_en: &'static str,
-    /// Варианты для `FieldKind::Enum`.
+    /// Options for `FieldKind::Enum`.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
     pub enum_options: Option<Vec<&'static str>>,
-    /// Вид справочника для `FieldKind::Reference`.
+    /// Catalog kind for `FieldKind::Reference`.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
     pub reference_kind: Option<&'static str>,
-    /// Значения поля — КОДЫ карточек этого же реестра, а не свободный текст.
-    /// Интерфейс по ним строит ссылки; введённое «мимо» кода ссылкой не станет и
-    /// показывается как «недоступно» — но узнать об этом можно было только на
-    /// опубликованной карточке. Признак объявляет продукт: ядро не знает, какие
-    /// его поля ссылаются на объекты.
+    /// This field holds codes of related catalog objects.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub refs_objects: bool,
-    /// Поле задаёт ВЛАДЕЛЬЦА объекта: его значение (ФИО/логин) даёт человеку права
-    /// на карточку (`domain::access::owns`). У реестра ИИ это бизнес- и технический
-    /// владелец, у публикаций — например, ответственный автор. Ядро не знает имён
-    /// таких полей, поэтому продукт помечает их здесь.
+    /// A full name or username in this field determines the record owner. The application schema
+    /// marks fields checked by `domain::access::owns`.
     #[serde(default)]
+    #[schema(required = true)]
     pub owner: bool,
 }
 
 impl FieldDescriptor {
-    /// Простое текстовое/областное/списочное поле без обязательности и enum-опций.
+    /// Simple text, textarea, or list field with no requiredness or enum options.
     pub fn new(name: &'static str, kind: FieldKind, group: &'static str) -> Self {
         FieldDescriptor {
             name,
@@ -91,13 +85,20 @@ impl FieldDescriptor {
         self.label_ru = ru;
         self
     }
-    /// Английская подпись поля. Без неё интерфейс на английском показывает
-    /// русскую: `label_en` пуст, и остаётся только откат на `label_ru`.
+    /// Label used in English forms, validation errors and audit logs.
     pub fn label_en(mut self, en: &'static str) -> Self {
         self.label_en = en;
         self
     }
-    /// Значения — коды карточек реестра (см. [`FieldDescriptor::refs_objects`]).
+
+    pub fn display_label(&self) -> &'static str {
+        if self.label_en.is_empty() {
+            self.name
+        } else {
+            self.label_en
+        }
+    }
+    /// Field values are codes of related objects (see [`FieldDescriptor::refs_objects`]).
     pub fn refs_objects(mut self) -> Self {
         self.refs_objects = true;
         self
@@ -118,12 +119,12 @@ impl FieldDescriptor {
         self.enum_options = Some(opts.to_vec());
         self
     }
-    /// Пометить поле как «владельческое» (значение даёт права на объект).
+    /// Mark the field as an owner field (its value grants access to the object).
     pub fn owner(mut self) -> Self {
         self.owner = true;
         self
     }
-    /// Пометить поле как значение из справочника `kind` (kind = `FieldKind::Reference`).
+    /// Mark the field as a value from the `kind` catalog (`kind` = `FieldKind::Reference`).
     pub fn reference(mut self, kind: &'static str) -> Self {
         self.kind = FieldKind::Reference;
         self.reference_kind = Some(kind);
@@ -131,20 +132,20 @@ impl FieldDescriptor {
     }
 }
 
-/// Тип объекта продукта (напр. «ИИ-сервис»/«Модель» или «Статья»/«Монография»).
+/// A catalog object type defined by the application.
 #[derive(Clone, Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ObjectTypeDescriptor {
     pub id: &'static str,
     pub label_ru: &'static str,
     pub label_en: &'static str,
-    /// Префикс автогенерируемого кода объекта (`SVC-2026-001`, `ART-2026-001`).
+    /// Object code prefix, for example `RES` in `RES-2026-001`.
     pub code_prefix: &'static str,
 }
 
-/// Группа полей формы (блок карточки): идентификатор + метки.
-/// Нужна, чтобы заголовки блоков тоже приходили из схемы, а не из словаря
-/// фронта — иначе новый продукт требовал бы правки i18n.
+/// Form field group (record section): ID + labels. Needed so section headings also come from the
+/// schema rather than the frontend dictionary; otherwise, adding a new application would require an
+/// i18n change.
 #[derive(Clone, Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct GroupDescriptor {
@@ -153,37 +154,40 @@ pub struct GroupDescriptor {
     pub label_en: &'static str,
 }
 
-/// Схема объекта продукта: типы объектов + описание полей версии.
+/// Application object schema: object types + versioned field descriptions.
 #[derive(Clone, Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ObjectSchema {
-    /// Идентификатор продукта (`airegistry`/`repo`).
+    /// Application identifier.
     pub product: &'static str,
     pub object_types: Vec<ObjectTypeDescriptor>,
-    /// Группы полей в порядке отображения (блоки карточки/формы).
+    /// Field groups in display order (record/form sections).
     #[serde(default)]
+    #[schema(required = true)]
     pub groups: Vec<GroupDescriptor>,
     pub fields: Vec<FieldDescriptor>,
 }
 
 impl ObjectSchema {
-    /// Дескриптор поля по имени.
+    /// Field descriptor by name.
     pub fn field(&self, name: &str) -> Option<&FieldDescriptor> {
         self.fields.iter().find(|f| f.name == name)
     }
-    /// Дескриптор типа объекта по id.
+    /// Object type descriptor by ID.
     pub fn object_type(&self, id: &str) -> Option<&ObjectTypeDescriptor> {
         self.object_types.iter().find(|t| t.id == id)
     }
-    /// Метка поля (RU) — имя поля, если дескриптора нет.
+    /// Use the display label if the schema contains the field, otherwise use its name.
     pub fn label_of<'a>(&'a self, name: &'a str) -> &'a str {
-        self.field(name).map(|f| f.label_ru).unwrap_or(name)
+        self.field(name)
+            .map(FieldDescriptor::display_label)
+            .unwrap_or(name)
     }
-    /// Дескриптор группы по id.
+    /// Group descriptor by ID.
     pub fn group(&self, id: &str) -> Option<&GroupDescriptor> {
         self.groups.iter().find(|g| g.id == id)
     }
-    /// Имена полей, задающих владельца объекта.
+    /// Field names that define object ownership.
     pub fn owner_fields(&self) -> Vec<&'static str> {
         self.fields
             .iter()
@@ -191,7 +195,7 @@ impl ObjectSchema {
             .map(|f| f.name)
             .collect()
     }
-    /// Имена переводимых полей, видимых для типа объекта (`only_for` пуст = для всех).
+    /// Names of translatable fields visible for the object type (`only_for` empty = all).
     pub fn translatable_for(&self, type_id: &str) -> Vec<&'static str> {
         self.fields
             .iter()
@@ -199,7 +203,7 @@ impl ObjectSchema {
             .map(|f| f.name)
             .collect()
     }
-    /// Имена переводимых полей.
+    /// Names of translatable fields.
     pub fn translatable_fields(&self) -> Vec<&'static str> {
         self.fields
             .iter()

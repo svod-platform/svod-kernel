@@ -1,4 +1,4 @@
-//! Ошибки API и их представление в HTTP-ответах.
+//! API errors and their representation in HTTP responses.
 use axum::{
     Json,
     http::StatusCode,
@@ -9,35 +9,38 @@ use utoipa::ToSchema;
 
 #[derive(Debug, thiserror::Error)]
 pub enum AppError {
-    #[error("не найдено")]
+    #[error("Not found")]
     NotFound,
-    #[error("требуется вход")]
+    #[error("Authentication required")]
     Unauthorized,
-    #[error("недостаточно прав для действия")]
+    #[error("Insufficient permissions for this action")]
     Forbidden,
     #[error("{0}")]
     BadRequest(String),
-    /// Неверный запрос с технической подробностью: понятная фраза человеку,
-    /// исходный текст — тому, кто пишет клиент. Так отвечают экстракторы
-    /// (см. `crate::extract`): их собственный отказ служебен и по-английски.
+    /// Invalid request with technical details: a human-readable message for the user and the
+    /// original text for the client author. Extractors respond this way (see `crate::extract`):
+    /// their own rejection is internal and in English.
     #[error("{0}")]
     BadRequestWithDetails(String, Vec<String>),
     #[error("{0}")]
     Conflict(String),
-    /// Ошибка обращения к внешнему сервису (например, SMTP).
+    #[error("Execution limit exceeded")]
+    RateLimited(u32),
+    #[error("External service rate limited requests")]
+    UpstreamRateLimited(u32),
+    /// Error communicating with an external service (for example, SMTP).
     #[error("{0}")]
     BadGateway(String),
-    /// Серверная валидация обязательных полей не пройдена.
-    #[error("не заполнены обязательные поля")]
+    /// Server-side validation of required fields failed.
+    #[error("required fields are missing")]
     Validation(Vec<String>),
-    /// Возможность в этой установке не настроена — например, поиск без
-    /// поискового движка. Это не поломка: система работает, просто часть её
-    /// выключена настройкой. Прежде такой отказ отдавали как внутреннюю
-    /// ошибку, и пользователь видел «Внутренняя ошибка сервера» там, где
-    /// правильный ответ — «поиск не настроен».
+    /// A capability is not configured in this installation—for example, search without a search
+    /// engine. This is not a failure: the system works, but part of it is disabled by
+    /// configuration. Previously, this returned an internal error, so users saw “Internal Server
+    /// Error” where the correct response is “search is not configured”.
     #[error("{0}")]
     NotConfigured(String),
-    #[error("внутренняя ошибка: {0}")]
+    #[error("internal error: {0}")]
     Internal(String),
 }
 
@@ -45,23 +48,35 @@ pub enum AppError {
 pub struct ErrorBody {
     pub error: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
     pub details: Option<Vec<String>>,
 }
 
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
         let (status, body) = match self {
+            AppError::RateLimited(seconds) | AppError::UpstreamRateLimited(seconds) => {
+                return (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    [(axum::http::header::RETRY_AFTER, seconds.max(1).to_string())],
+                    Json(ErrorBody {
+                        error: self.to_string(),
+                        details: None,
+                    }),
+                )
+                    .into_response();
+            }
             AppError::NotFound => (
                 StatusCode::NOT_FOUND,
                 ErrorBody {
-                    error: "Объект не найден".into(),
+                    error: "Object not found".into(),
                     details: None,
                 },
             ),
             AppError::Unauthorized => (
                 StatusCode::UNAUTHORIZED,
                 ErrorBody {
-                    error: "Требуется вход".into(),
+                    error: "Authentication required".into(),
                     details: None,
                 },
             ),
@@ -110,7 +125,7 @@ impl IntoResponse for AppError {
             AppError::Validation(fields) => (
                 StatusCode::UNPROCESSABLE_ENTITY,
                 ErrorBody {
-                    error: "Не заполнены обязательные поля".into(),
+                    error: "Required fields are missing".into(),
                     details: Some(fields),
                 },
             ),
@@ -119,7 +134,7 @@ impl IntoResponse for AppError {
                 (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     ErrorBody {
-                        error: "Внутренняя ошибка сервера".into(),
+                        error: "Internal server error".into(),
                         details: None,
                     },
                 )

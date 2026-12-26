@@ -1,13 +1,12 @@
-//! Переходник платформы: реестр служб (фаза 6, шаг 2).
+//! SVOD service registry.
 //!
-//! Ядро НЕ знает портов конкретных плагинов. Трейт-порт объявляет тот, кому он
-//! принадлежит (`ObjectRepo` — каталог, `UserRepo` — аутентификация, …), а
-//! реализацию регистрирует хост при старте. Плагин достаёт нужное по типу.
+//! The core does NOT know about ports belonging to specific plugins. The owner declares the port
+//! trait (`ObjectRepo` for the catalog, `UserRepo` for authentication, …), and the host registers
+//! its implementation at startup. A plugin retrieves the implementation by type.
 //!
-//! Раньше здесь был трейт-агрегат `Repo`, наследовавший все 13 портов: он
-//! заставлял ядро знать домены всех плагинов и делал перенос портов
-//! невозможным. Реестр эту связь разрывает — ядро оперирует только `TypeId`
-//! и строковым именем порта из манифеста.
+//! Previously, the aggregate trait `Repo` inherited all 13 ports. This forced the core to know the
+//! domains of every plugin and made moving ports impossible. The registry breaks that coupling: the
+//! core uses only `TypeId` and the port's string name from the manifest.
 use std::any::{Any, TypeId};
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
@@ -17,12 +16,11 @@ use crate::authorship::Authorship;
 
 type Services = HashMap<TypeId, Box<dyn Any + Send + Sync>>;
 
-/// Реестр служб: реализации портов, зарегистрированные хостом при старте.
+/// Service registry: port implementations registered by the host at startup.
 ///
-/// Хранит `Arc<dyn Port>` под ключом `TypeId::of::<dyn Port>()`. Параллельно
-/// ведёт список ИМЁН предоставленных портов — по ним манифест плагина
-/// декларирует зависимости, а [`PluginRegistry`](crate::plugin::PluginRegistry)
-/// проверяет их на старте.
+/// Stores `Arc<dyn Port>` under the key `TypeId::of::<dyn Port>()`. Also tracks the NAMES of
+/// provided ports; plugin manifests declare dependencies by these names, and
+/// [`PluginRegistry`](crate::plugin::PluginRegistry) checks them at startup.
 #[derive(Default)]
 pub struct Platform {
     services: Services,
@@ -32,25 +30,24 @@ pub struct Platform {
     readiness_probes: Vec<Arc<dyn ReadinessProbe>>,
 }
 
-/// Проверка обязательной зависимости. Хост ограничивает время ожидания.
+/// Check a required dependency. The host enforces the timeout.
 #[async_trait::async_trait]
 pub trait ReadinessProbe: Send + Sync {
     async fn is_ready(&self) -> bool;
 }
 
-/// Порт платформы: тип службы и её имя — ОДНО объявление.
+/// Platform port: declare the service type and its name ONCE.
 ///
-/// Раньше порт учитывался дважды: реализация клалась по типу
-/// (`provide::<dyn UserRepo>`), а имя передавалось отдельной строкой и
-/// повторялось в манифесте. Разъехаться они могли молча — и уже начали: среди
-/// констант в манифесте входа завёлся строковый литерал. Теперь имя выводится
-/// из типа, и «объявил одно, зарегистрировал другое» не компилируется.
+/// Previously, a port was registered twice: the implementation by type (`provide::<dyn UserRepo>`)
+/// and its name as a separate string, repeated in the manifest. They could silently diverge—and
+/// already had: a string literal had appeared among the entry manifest constants. Now the name is
+/// derived from the type, so “declared one, registered another” does not compile.
 pub trait Port: Send + Sync + 'static {
-    /// Имя порта: попадает и в реестр, и в манифесты плагинов.
+    /// Port name, used in both the registry and plugin manifests.
     const NAME: &'static str;
 }
 
-/// Объявить тип портом платформы: `port!(dyn UserRepo, "UserRepo");`
+/// Declare a type as a platform port: `port!(dyn UserRepo, "UserRepo");`
 #[macro_export]
 macro_rules! port {
     ($t:ty, $name:literal) => {
@@ -73,7 +70,7 @@ impl Platform {
         &self.readiness_probes
     }
 
-    /// Зарегистрировать реализацию порта. Имя берётся у типа (`Port::NAME`).
+    /// Register a port implementation. Its name comes from the type (`Port::NAME`).
     pub fn provide<T: ?Sized + Port>(&mut self, svc: Arc<T>) -> &mut Self {
         Self::record_authorship(&mut self.authorship, &svc);
         self.services.insert(TypeId::of::<T>(), Box::new(svc));
@@ -81,7 +78,7 @@ impl Platform {
         self
     }
 
-    /// Реализация порта, если зарегистрирована.
+    /// Return the port implementation if registered.
     pub fn get<T: ?Sized + Send + Sync + 'static>(&self) -> Option<Arc<T>> {
         self.services
             .get(&TypeId::of::<T>())
@@ -89,8 +86,8 @@ impl Platform {
             .cloned()
     }
 
-    /// Зарегистрировать именованную реализацию. Имя должно оставаться
-    /// стабильным, если оно уже записано в ссылках на данные.
+    /// Register a named implementation. The name must remain stable once it has been stored in data
+    /// references.
     pub fn provide_named<T: ?Sized + Port>(
         &mut self,
         name: impl Into<String>,
@@ -99,7 +96,7 @@ impl Platform {
         let name = name.into();
         anyhow::ensure!(
             !name.trim().is_empty(),
-            "имя реализации порта «{}» пустое",
+            "port implementation name “{}” is empty",
             T::NAME
         );
         match self
@@ -114,7 +111,7 @@ impl Platform {
                 Ok(())
             }
             Entry::Occupied(_) => anyhow::bail!(
-                "реализация «{name}» порта «{}» уже зарегистрирована",
+                "port implementation “{name}” “{}” is already registered",
                 T::NAME
             ),
         }
@@ -130,7 +127,7 @@ impl Platform {
         &self.authorship
     }
 
-    /// Получить конкретную реализацию по имени из сохранённой ссылки.
+    /// Get a specific implementation by the name in a saved reference.
     pub fn get_named<T: ?Sized + Port>(&self, name: &str) -> Option<Arc<T>> {
         self.named_services
             .get(name)?
@@ -139,8 +136,8 @@ impl Platform {
             .cloned()
     }
 
-    /// Выбрать реализацию для новой записи в порядке предпочтения.
-    /// Возвращает имя для сохранения вместе с ключом записи.
+    /// Select an implementation for a new record, in preference order. Returns the name to save
+    /// alongside the record key.
     pub fn select_named<'a, T: ?Sized + Port>(
         &self,
         candidates: &[&'a str],
@@ -150,77 +147,75 @@ impl Platform {
             .find_map(|&name| self.get_named::<T>(name).map(|svc| (name, svc)))
     }
 
-    /// Реализация порта; паника с внятным текстом, если её нет.
+    /// Port implementation; panics with a clear message if none is registered.
     ///
-    /// Вызывается при сборке контекста плагина — то есть на СТАРТЕ, а не в
-    /// обработчике запроса: несобранная зависимость должна валить запуск, а не
-    /// всплывать на проде. Дополнительно набор проверяется по манифесту.
+    /// Called while building the plugin context—that is, at STARTUP, not in a request handler. A
+    /// missing dependency must fail startup, not surface in production. The set is also checked
+    /// against the manifest.
     pub fn require<T: ?Sized + Send + Sync + 'static>(&self) -> Arc<T> {
         self.get::<T>().unwrap_or_else(|| {
             panic!(
-                "порт {} не предоставлен: хост не зарегистрировал реализацию (есть: {})",
+                "port {} not provided: host did not register an implementation (available: {})",
                 std::any::type_name::<T>(),
                 self.provided.join(", ")
             )
         })
     }
 
-    /// Имена зарегистрированных портов (для проверки манифестов и `/config`).
+    /// Names of registered ports (for manifest checks and `/config`).
     pub fn provided(&self) -> &[&'static str] {
         &self.provided
     }
 
-    /// Предоставлен ли порт с таким именем.
+    /// Whether a port with this name is provided.
     pub fn has(&self, name: &str) -> bool {
         self.provided.contains(&name)
     }
 }
 
-// ── Факты запуска, которые спрашивают плагины и интерфейс ────────────────────
+// ── Startup facts queried by plugins and the interface ────────────────────
 
-/// Факты об установке: то, что верно для всего запуска и что может спросить
-/// ЛЮБОЙ плагин.
+/// Installation facts: values that hold for the entire run and that ANY plugin can query.
 ///
-/// Раньше это жило в конфигурации хоста, и плагину приходилось получать нужные
-/// поля параметрами — то есть оболочка знала, кому что важно (экран первичной
-/// настройки требовал от неё десять аргументов). Теперь плагин спрашивает сам.
+/// Previously, this lived in the host configuration, so the plugin had to receive the fields it
+/// needed as parameters—in other words, the shell knew what mattered to whom (the initial setup
+/// screen required ten arguments from it). Now the plugin asks for itself.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Install {
-    /// Прод-режим (`PROD_MODE=true`): строгие инварианты, без демо-заглушек.
+    /// Production mode (`PROD_MODE=true`): strict invariants, no demo stubs.
     pub prod_mode: bool,
-    /// Демонстрационная установка — наполнять ли стартовыми данными.
+    /// Whether to seed the installation with initial data.
     pub demo_data: bool,
-    /// Хост предоставил общий пул PostgreSQL.
+    /// The host provided a shared PostgreSQL pool.
     pub database: bool,
-    /// CORS ограничен явным списком origin'ов.
+    /// CORS is restricted to an explicit list of origins.
     pub cors_locked: bool,
 }
 
-/// Состав включённых плагинов — для `/config` и проверок «а этот включён?».
+/// The set of enabled plugins—for `/config` and checks like “is this enabled?”
 ///
-/// Служба, а не глобал: два приложения в одном процессе собираются из разных
-/// наборов плагинов, и общий список сделал бы ответ `/config` враньём для
-/// одного из них.
+/// A service, not a global: two applications in one process may be built with different plugin
+/// sets, and a shared list would make `/config` return false information for one of them.
 #[derive(Debug, Clone, Default)]
 pub struct EnabledPlugins(pub Vec<String>);
 
 impl Platform {
-    /// Факты установки (значения по умолчанию, если продукт их не положил).
+    /// Installation facts (defaults, unless the application provides them).
     pub fn install(&self) -> Install {
         self.get::<Install>().map(|i| *i).unwrap_or_default()
     }
 
-    /// Демонстрационная ли это установка.
+    /// Whether this is a demo installation.
     pub fn demo_data(&self) -> bool {
         self.install().demo_data
     }
 
-    /// Прод-режим установки.
+    /// Whether the installation is in production mode.
     pub fn prod_mode(&self) -> bool {
         self.install().prod_mode
     }
 
-    /// Включённые плагины.
+    /// Enabled plugins.
     pub fn enabled_plugins(&self) -> Vec<String> {
         self.get::<EnabledPlugins>()
             .map(|p| p.0.clone())
@@ -235,19 +230,19 @@ mod tests {
     trait Greeter: Send + Sync {
         fn hi(&self) -> &'static str;
     }
-    // Имя порта объявляется рядом с типом — второго источника истины нет.
+    // The port name is declared alongside the type—there is no second source of truth.
     crate::port!(dyn Greeter, "Greeter");
 
     struct Ru;
     impl Greeter for Ru {
         fn hi(&self) -> &'static str {
-            "привет"
+            "hi"
         }
     }
 
     #[test]
     fn port_name_comes_from_the_type() {
-        // Имя в реестре — то же, что объявлено у типа: разъехаться нечему.
+        // The registry name is the same as the one declared on the type; they cannot drift apart.
         assert_eq!(<dyn Greeter as Port>::NAME, "Greeter");
         let mut p = Platform::new();
         p.provide::<dyn Greeter>(Arc::new(Ru));
@@ -258,7 +253,7 @@ mod tests {
     fn provides_and_resolves_by_type() {
         let mut p = Platform::new();
         p.provide::<dyn Greeter>(Arc::new(Ru));
-        assert_eq!(p.require::<dyn Greeter>().hi(), "привет");
+        assert_eq!(p.require::<dyn Greeter>().hi(), "hi");
         assert!(p.has("Greeter"));
     }
 
@@ -299,14 +294,14 @@ mod tests {
         let (saved_name, first) = p
             .select_named::<dyn Greeter>(&["missing", "ru", "en"])
             .ok_or_else(|| anyhow::anyhow!("no Russian greeter"))?;
-        assert_eq!((saved_name, first.hi()), ("ru", "привет"));
+        assert_eq!((saved_name, first.hi()), ("ru", "hi"));
         let (new_name, new) = p
             .select_named::<dyn Greeter>(&["en", "ru"])
             .ok_or_else(|| anyhow::anyhow!("no English greeter"))?;
         assert_eq!((new_name, new.hi()), ("en", "hello"));
         assert_eq!(
             p.get_named::<dyn Greeter>(saved_name).map(|g| g.hi()),
-            Some("привет")
+            Some("hi")
         );
         Ok(())
     }

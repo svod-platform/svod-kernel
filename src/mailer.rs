@@ -1,15 +1,19 @@
-//! Порт отправки почты.
+//! Mail delivery port.
 //!
-//! Ядро описывает ЧТО умеет канал рассылки, но не КАК он устроен: SMTP через
-//! lettre — лишь одна реализация (плагин `email`), у другого проекта это может
-//! быть корпоративный сервис рассылок. Раньше реализация лежала прямо здесь, и
-//! ядро тащило lettre со стеком TLS в любой проект, даже в тот, где почты нет.
+//! The kernel defines WHAT a mail delivery channel can do, but not HOW it's implemented: SMTP via
+//! lettre is just one implementation (the `email` plugin); another project might use a corporate
+//! mail delivery service. The implementation used to live here, which forced the kernel to pull in
+//! lettre and a TLS stack for every project, even one that doesn't send email.
 use crate::domain::settings::Settings;
 
 #[async_trait::async_trait]
 pub trait Mailer: Send + Sync {
-    /// Отправить одно письмо. Ошибка возвращается вызывающему (логируется на
-    /// месте): недоставленное письмо не должно валить уже выполненное действие.
+    fn configured(&self, settings: &Settings) -> bool {
+        settings.email_configured()
+    }
+
+    /// Send a single email. Return errors to the caller (and log them here): a delivery failure
+    /// must not undo an action that has already completed.
     async fn send(
         &self,
         settings: &Settings,
@@ -18,8 +22,8 @@ pub trait Mailer: Send + Sync {
         body: &str,
     ) -> anyhow::Result<()>;
 
-    /// Письмо с HTML-версией рядом с текстовой. По умолчанию уходит только
-    /// текст: канал, который HTML не умеет, от появления метода не ломается.
+    /// Send an email with an HTML version alongside the text version. By default, send only text,
+    /// so adding this method does not break channels that do not support HTML.
     async fn send_html(
         &self,
         settings: &Settings,
@@ -34,8 +38,8 @@ pub trait Mailer: Send + Sync {
 
 crate::port!(dyn Mailer, "Mailer");
 
-/// Отправить письмо каналом приложения. Без канала — внятная ошибка, а не
-/// молчаливое «отправлено».
+/// Send an email through the application's channel. If no channel is configured, return a clear
+/// error instead of silently reporting success.
 pub async fn send(
     p: &crate::AppState,
     settings: &Settings,
@@ -45,12 +49,12 @@ pub async fn send(
 ) -> anyhow::Result<()> {
     match p.get::<dyn Mailer>() {
         Some(m) => m.send(settings, to, subject, body).await,
-        None => anyhow::bail!("канал почты не подключён (плагин email выключен)"),
+        None => anyhow::bail!("mail channel is not connected (email plugin is disabled)"),
     }
 }
 
-/// Отправить письмо-карточку: HTML и текстовая версия того же содержания.
-/// Тема письма — заголовок карточки.
+/// Send a card email with HTML and text versions of the same content. Use the card title as the
+/// email subject.
 pub async fn send_letter(
     p: &crate::AppState,
     settings: &Settings,
@@ -60,8 +64,8 @@ pub async fn send_letter(
     send_letter_as(p, settings, to, &letter.title, letter).await
 }
 
-/// То же, но со своей темой: когда в списке писем нужен контекст, который
-/// в самой карточке уже стоит строкой над заголовком.
+/// Same, but with a custom subject, for cases where the email list needs context that the card
+/// already shows as a line above its title.
 pub async fn send_letter_as(
     p: &crate::AppState,
     settings: &Settings,
@@ -74,24 +78,23 @@ pub async fn send_letter_as(
             m.send_html(settings, to, subject, &letter.text(), &letter.html())
                 .await
         }
-        None => anyhow::bail!("канал почты не подключён (плагин email выключен)"),
+        None => anyhow::bail!("mail channel is not connected (email plugin is disabled)"),
     }
 }
 
-/// Содержимое письма. Строение у всех писем одно, различаются они текстом.
-/// Поля — обычный текст: в HTML они экранируются при сборке, поэтому название
-/// карточки, введённое пользователем, разметкой не станет.
+/// Email content. All emails have the same structure and differ only in text. Fields are plain
+/// text: they are escaped when building HTML, so a user-provided card title cannot become markup.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Letter {
-    /// Чьё письмо — название установки (строка над заголовком).
+    /// Sender name: the installation name (the line above the title).
     pub product: String,
-    /// Заголовок, он же тема письма.
+    /// Title, also used as the email subject.
     pub title: String,
-    /// Пояснение под заголовком; пустое не выводится.
+    /// Description below the title; omitted when empty.
     pub lead: String,
-    /// Кнопка: (подпись, адрес); без адреса кнопки нет.
+    /// Button: (label, URL); omitted if no URL is provided.
     pub action: Option<(String, String)>,
-    /// Мелкий текст внизу; пустой не выводится.
+    /// Small text at the bottom; omitted when empty.
     pub footnote: String,
 }
 
@@ -113,10 +116,8 @@ impl Letter {
         out.join("\n\n")
     }
 
-    /// Письмо — не веб-страница: раскладка таблицами (Outlook рисует движком
-    /// Word и не знает flex), стили строчными атрибутами, фон продублирован
-    /// `bgcolor`, ни внешних картинок, ни подгружаемых шрифтов. Цвета и
-    /// скругления — светлой темы интерфейса (тема HSE оболочки).
+    /// Table-based layout, inline styles, and `bgcolor` support email clients with limited CSS
+    /// support. The email does not load images or fonts from the network.
     pub fn html(&self) -> String {
         const PAGE: &str = "#F4F7FC";
         const CARD: &str = "#FFFFFF";
@@ -125,7 +126,7 @@ impl Letter {
         const TEXT: &str = "#0E1A2F";
         const TEXT2: &str = "#4A5A75";
         const TEXT3: &str = "#62748F";
-        const FONT: &str = "'HSE Sans',-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
+        const FONT: &str = "system-ui,-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
 
         let e = escape;
         let mut body = format!(
@@ -159,7 +160,7 @@ impl Letter {
             );
         }
         format!(
-            "<!doctype html>\n<html lang=\"ru\"><head><meta charset=\"utf-8\">\
+            "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">\
 <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
 <meta name=\"color-scheme\" content=\"light\"><meta name=\"supported-color-schemes\" content=\"light\">\
 <title>{title}</title></head>\
@@ -173,9 +174,9 @@ impl Letter {
 <!--[if mso]></td></tr></table><![endif]-->\
 </td></tr></table></body></html>\n",
             title = e(&self.title),
-            // Строка предпросмотра в списке писем. Без неё клиент берёт начало
-            // карточки — название установки, одно и то же во всех письмах.
-            // Хвост из невидимых символов не даёт дотянуть туда текст карточки.
+            // Preview text in the email list. Without it, the client uses the start of the card,
+            // which is the same installation name in every email. A tail of invisible characters
+            // prevents the card text from being pulled into the preview.
             preview = e(if self.lead.is_empty() {
                 &self.title
             } else {
@@ -207,21 +208,18 @@ mod tests {
 
     fn letter() -> Letter {
         Letter {
-            product: "Реестр".into(),
-            title: "«<b>X</b>» (SVC-1) опубликован".into(),
+            product: "Catalog".into(),
+            title: "“<b>X</b>” (SVC-1) published".into(),
             lead: String::new(),
-            action: Some((
-                "Открыть".into(),
-                "https://r.example/objects/1?a=1&b=2".into(),
-            )),
-            footnote: "Отвечать не нужно.".into(),
+            action: Some(("Open".into(), "https://r.example/objects/1?a=1&b=2".into())),
+            footnote: "No reply needed.".into(),
         }
     }
 
     #[test]
     fn user_text_is_escaped_in_html() {
         let h = letter().html();
-        assert!(h.contains("«&lt;b&gt;X&lt;/b&gt;» (SVC-1) опубликован"));
+        assert!(h.contains("“&lt;b&gt;X&lt;/b&gt;” (SVC-1) published"));
         assert!(!h.contains("<b>X</b>"));
         assert!(h.contains("href=\"https://r.example/objects/1?a=1&amp;b=2\""));
     }
@@ -234,22 +232,23 @@ mod tests {
         let h = l.html();
         assert!(!h.contains("<a href"));
         assert!(!h.contains("border-top"));
-        assert_eq!(l.text(), "«<b>X</b>» (SVC-1) опубликован\n\nРеестр");
+        assert_eq!(l.text(), "“<b>X</b>” (SVC-1) published\n\nCatalog");
     }
 
     #[test]
     fn preview_shows_message_instead_of_instance_name() {
         let mut l = letter();
-        l.lead = "Автор действия: <Иванов>".into();
+        l.lead = "Action performed by: <Ivanov>".into();
         let h = l.html();
         assert!(
-            h.split_once("mso-hide:all")
-                .is_some_and(|(_, pre)| pre.contains("\">Автор действия: &lt;Иванов&gt;&#847;"))
+            h.split_once("mso-hide:all").is_some_and(
+                |(_, pre)| pre.contains("\">Action performed by: &lt;Ivanov&gt;&#847;")
+            )
         );
         l.lead.clear();
         assert!(
             l.html()
-                .contains("\">«&lt;b&gt;X&lt;/b&gt;» (SVC-1) опубликован&#847;")
+                .contains("\">“&lt;b&gt;X&lt;/b&gt;” (SVC-1) published&#847;")
         );
     }
 
@@ -258,7 +257,7 @@ mod tests {
         assert!(
             letter()
                 .text()
-                .contains("Открыть: https://r.example/objects/1?a=1&b=2")
+                .contains("Open: https://r.example/objects/1?a=1&b=2")
         );
     }
 }

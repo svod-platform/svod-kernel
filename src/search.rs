@@ -1,95 +1,80 @@
-//! Порт поискового индекса.
+//! Full-text search contract. The indexing module determines which objects to include in the index.
+//! A document contains an ID, kind, title, text, and attributes.
 //!
-//! Реестр ИИ обходится фильтрами по полям. Репозиторию исследовательских данных
-//! нужен полнотекстовый поиск: по описаниям, аннотациям, вопросам анкет. В ядре
-//! — контракт; реализацию подключает проект плагином-коннектором.
-//!
-//! **Реализаций пока нет — это задел, а не мёртвый код:** потребитель известен
-//! (поиск Репозитория 2.0, его решение 0003 — коннектор к Meilisearch).
-//! Контракт правился под ЕГО задачи, пока это бесплатно: с появлением первой
-//! реализации каждая правка ломает чужой код.
-//!
-//! Индекс сознательно обобщён: документ — это идентификатор, вид, заголовок,
-//! текст и атрибуты. Что индексировать, решает домен: каталог — карточки,
-//! Репозиторий — исследования и вопросы анкет.
-//!
-//! **Права — тоже атрибут.** Видимость применяется В запросе, а не к готовой
-//! выдаче: иначе постраничная навигация врёт — на странице «10 из 10» может
-//! остаться два разрешённых. Домен кладёт в документ метки доступа (например
-//! `acl: ["public", "role:moderator", "user:i.ivanov"]`), а метки спрашивающего
-//! передаёт фильтром; засчитывается совпадение любой.
+//! **Permissions are attributes too.** Visibility is applied IN the query, not to the completed
+//! results; otherwise pagination lies—for example, a page showing “10 of 10” might contain only two
+//! permitted results. The domain adds access labels to the document (for example
+//! `acl: ["public", "role:moderator", "user:i.ivanov"]`) and passes the requester's labels as a
+//! filter; any match counts.
 use std::collections::BTreeMap;
 
 use async_trait::async_trait;
 
 use crate::error::ApiResult;
 
-/// Документ для индексации.
+/// Document to index.
 #[derive(Clone, Debug)]
 pub struct SearchDoc {
-    /// Идентификатор в рамках вида (обычно UUID объекта).
+    /// ID within the kind (usually the object UUID).
     pub id: String,
-    /// Вид документа (`object`, `study`, `survey_question`, …) — им же фильтруют.
+    /// Document kind for filtering, for example `resource`.
     pub kind: String,
     pub title: String,
-    /// Текст для полнотекстового поиска.
+    /// Text for full-text search.
     pub body: String,
-    /// Атрибуты для фильтрации, фасетов и сортировки.
+    /// Attributes for filtering, facets, and sorting.
     ///
-    /// Значений у атрибута может быть НЕСКОЛЬКО: у исследования в боевой базе
-    /// 1.0 в среднем 10.6 ключевых слов, плюс несколько городов, стран и
-    /// тематик. С одним значением на ключ фильтр «по ключевому слову» не
-    /// выражается вовсе.
+    /// An attribute can have multiple values, such as multiple resource labels.
     pub attrs: BTreeMap<String, Vec<String>>,
 }
 
-/// Запрос к индексу.
+/// Query against the index.
 #[derive(Clone, Debug, Default)]
 pub struct SearchQuery {
-    /// Строка запроса. Пустая — просто выборка по фильтрам.
+    /// Query string. Empty means filter-only retrieval.
     pub text: String,
-    /// Ограничение по виду документа.
+    /// Filter by document kind.
     pub kind: Option<String>,
-    /// Фильтры по атрибутам: внутри ключа — ИЛИ, между ключами — И.
+    /// Attribute filters: OR within a key, AND across keys.
     ///
-    /// Этим же выражается доступ: метки спрашивающего идут одним ключом, и
-    /// достаточно совпадения любой.
+    /// Access is expressed the same way: the requester's labels go under one key, and any match is
+    /// sufficient.
     pub filters: BTreeMap<String, Vec<String>>,
-    /// Порядок выдачи. `None` — по релевантности.
+    /// Sort order. `None` means relevance.
     pub sort: Option<SearchSort>,
     pub limit: usize,
     pub offset: usize,
 }
 
-/// Сортировка по атрибуту (1.0 сортирует по дате публикации и просмотрам).
+/// Sort by attribute.
 #[derive(Clone, Debug)]
 pub struct SearchSort {
     pub field: String,
-    /// По убыванию (свежие или популярные сначала).
+    /// Descending order (newest or most popular first).
     pub desc: bool,
 }
 
-/// Найденный документ.
+/// The retrieved document.
 #[derive(Clone, Debug)]
 pub struct SearchHit {
     pub id: String,
     pub kind: String,
     pub score: f32,
-    /// Фрагмент с подсветкой, если реализация умеет.
+    /// The highlighted excerpt, if supported by the implementation.
     pub highlight: Option<String>,
 }
 
-/// Выдача: найденное и сколько всего.
+/// Results: retrieved documents and total count.
 ///
-/// Одним ответом, а не двумя вызовами: движки отдают общее число вместе с
-/// результатами, а два запроса расходятся при параллельной индексации.
+/// Return both in one response, not two calls: engines provide the total count with the results,
+/// and two requests can diverge during concurrent indexing.
 #[derive(Clone, Debug, Default)]
 pub struct SearchResults {
     pub hits: Vec<SearchHit>,
     pub total: usize,
 }
 
-/// Значение фасета и сколько документов ему соответствует.
+/// Facet value and the number of documents that match it.
 #[derive(Clone, Debug)]
 pub struct FacetValue {
     pub value: String,
@@ -98,26 +83,25 @@ pub struct FacetValue {
 
 #[async_trait]
 pub trait SearchIndex: Send + Sync {
-    /// Добавить/обновить документы (upsert по паре вид+идентификатор).
+    /// Add or update documents (upsert by the type and ID pair).
     async fn index(&self, docs: Vec<SearchDoc>) -> ApiResult<()>;
 
-    /// Убрать документ из индекса.
+    /// Remove a document from the index.
     async fn remove(&self, kind: &str, id: &str) -> ApiResult<()>;
 
-    /// Убрать ВСЕ документы вида — переиндексация с нуля.
+    /// Remove ALL documents of a type — reindex from scratch.
     ///
-    /// Нужна после переноса данных и по требованию администратора: без неё
-    /// удалённые в источнике документы остаются в индексе навсегда.
+    /// Needed after data migration and at an administrator's request: otherwise, documents deleted
+    /// from the source remain in the index forever.
     async fn clear(&self, kind: &str) -> ApiResult<()>;
 
-    /// Поиск: найденное и общее число (для постраничной навигации).
+    /// Search results: retrieved documents and total count (for pagination).
     async fn search(&self, q: &SearchQuery) -> ApiResult<SearchResults>;
 
-    /// Счётчики по значениям указанных атрибутов при тех же условиях запроса —
-    /// витрина показывает их у фильтров («тип данных: опрос (231)»).
+    /// Count matches by attribute value under the same query conditions.
     ///
-    /// По умолчанию пусто: реализация может не уметь фасеты, и это не повод
-    /// ломать домен — он покажет фильтры без чисел.
+    /// Empty by default: an implementation may not support facets, and that is no reason to break
+    /// the domain — it can show filters without counts.
     async fn facets(
         &self,
         _q: &SearchQuery,
@@ -136,9 +120,8 @@ mod tests {
     use anyhow::Context;
     use std::sync::RwLock;
 
-    /// Простейший индекс в памяти: он не про производительность, а про то,
-    /// чтобы СЕМАНТИКА контракта была записана исполняемо — реализация
-    /// коннектора должна вести себя так же.
+    /// A simple in-memory index: this is not about performance, but about making the contract's
+    /// SEMANTICS executable — a connector implementation must behave the same way.
     #[derive(Default)]
     struct MemIndex(RwLock<Vec<SearchDoc>>);
 
@@ -228,7 +211,7 @@ mod tests {
         }
     }
 
-    /// Семантика фильтров: внутри ключа — ИЛИ, между ключами — И.
+    /// Filter semantics: OR within a key, AND across keys.
     fn matches(d: &SearchDoc, q: &SearchQuery) -> bool {
         if let Some(k) = &q.kind
             && &d.kind != k
@@ -278,39 +261,39 @@ mod tests {
         idx.index(vec![
             doc(
                 "1",
-                "Перепись",
+                "Census",
                 &[
-                    ("keyword", &["демография", "миграция"]),
+                    ("keyword", &["demographics", "migration"]),
                     ("acl", &["public"]),
                 ],
             ),
             doc(
                 "2",
-                "Опрос студентов",
-                &[("keyword", &["образование"]), ("acl", &["role:moderator"])],
+                "Student survey",
+                &[("keyword", &["education"]), ("acl", &["role:moderator"])],
             ),
         ])
         .await?;
 
-        // У исследования НЕСКОЛЬКО ключевых слов — каждое ищется.
-        let r = idx.search(&query(&[("keyword", &["миграция"])])).await?;
-        assert_eq!(r.total, 1, "документ находится по второму ключевому слову");
+        // Each keyword must match separately.
+        let r = idx.search(&query(&[("keyword", &["migration"])])).await?;
+        assert_eq!(r.total, 1, "document is found by the second keyword");
         assert_eq!(r.hits[0].id, "1");
 
-        // Внутри ключа — ИЛИ.
+        // OR within a key.
         let r = idx
-            .search(&query(&[("keyword", &["миграция", "образование"])]))
+            .search(&query(&[("keyword", &["migration", "education"])]))
             .await?;
-        assert_eq!(r.total, 2, "любое из значений ключа подходит");
+        assert_eq!(r.total, 2, "any of the key's values is accepted");
 
-        // Между ключами — И: доступ отсекает в ЗАПРОСЕ, а не после выдачи.
+        // AND across keys: access is filtered in the QUERY, not after results are returned.
         let r = idx
             .search(&query(&[
-                ("keyword", &["миграция", "образование"]),
+                ("keyword", &["migration", "education"]),
                 ("acl", &["public"]),
             ]))
             .await?;
-        assert_eq!(r.total, 1, "гость видит только публичное");
+        assert_eq!(r.total, 1, "guest can only see public items");
         assert_eq!(r.hits[0].id, "1");
         Ok(())
     }
@@ -319,33 +302,33 @@ mod tests {
     async fn facets_count_values_under_same_conditions() -> anyhow::Result<()> {
         let idx = MemIndex::default();
         idx.index(vec![
-            doc("1", "А", &[("data_type", &["survey"])]),
-            doc("2", "Б", &[("data_type", &["survey"])]),
-            doc("3", "В", &[("data_type", &["register"])]),
+            doc("1", "A", &[("data_type", &["survey"])]),
+            doc("2", "B", &[("data_type", &["survey"])]),
+            doc("3", "C", &[("data_type", &["register"])]),
         ])
         .await?;
 
         let f = idx.facets(&query(&[]), &["data_type".to_string()]).await?;
         let vals = &f["data_type"];
-        assert_eq!(vals.len(), 2, "два разных значения атрибута");
+        assert_eq!(vals.len(), 2, "two different attribute values");
         let survey = vals
             .iter()
             .find(|v| v.value == "survey")
-            .context("нет значения фильтра «survey»")?;
-        assert_eq!(survey.count, 2, "счётчик у значения фильтра");
+            .context("no value for filter “survey”")?;
+        assert_eq!(survey.count, 2, "counter for filter value");
         Ok(())
     }
 
     #[tokio::test]
     async fn clear_removes_whole_kind_for_reindex() -> ApiResult<()> {
         let idx = MemIndex::default();
-        idx.index(vec![doc("1", "А", &[]), doc("2", "Б", &[])])
+        idx.index(vec![doc("1", "A", &[]), doc("2", "B", &[])])
             .await?;
         idx.clear("study").await?;
         assert_eq!(
             idx.search(&query(&[])).await?.total,
             0,
-            "переиндексация начинается с чистого вида"
+            "reindexing starts from a clean state"
         );
         Ok(())
     }

@@ -1,18 +1,18 @@
-//! Конфигурация платформы из окружения (12-factor).
+//! Platform configuration from the environment (12-factor).
 //!
-//! Здесь только то, что нужно ЛЮБОМУ продукту на платформе: адрес, база,
-//! шина, секрет сессий, прод-режим, CORS, состав плагинов. Иначе второй проект
-//! начал бы с копирования двухсот строк разбора env.
+//! Only settings needed by EVERY product on the platform: address, database, bus, session secret,
+//! production mode, CORS, and plugin set. Otherwise, a second project would start by copying two
+//! hundred lines of env parsing.
 //!
-//! Ручки отдельных плагинов сюда НЕ попадают: стартовый администратор — дело
-//! плагина входа, корень файлового хранилища — плагина файлов, SMTP и ЕЛК —
-//! раздела настроек. Каждый читает своё сам (`Plugin::provide_ports`), поэтому
-//! добавление плагина с настройками не требует правки общей структуры.
+//! Settings for individual plugins do NOT belong here: the initial administrator is the login
+//! plugin's responsibility, the file storage root belongs to the files plugin, and SMTP and OIDC
+//! belong in the settings section. Each plugin reads its own settings (`Plugin::provide_ports`), so
+//! adding a plugin with settings does not require changing the shared struct.
 use std::net::SocketAddr;
 
-/// Разбор «истинности» env-флага: 1/true/yes/on (без учёта регистра).
+/// Parse an env flag as true: 1/true/yes/on (case-insensitive).
 ///
-/// Общий, потому что нужен и плагинам: единый смысл флага во всех переменных.
+/// Shared because plugins need it too: every variable uses the same flag semantics.
 pub fn flag(name: &str) -> bool {
     std::env::var(name)
         .map(|v| {
@@ -24,7 +24,7 @@ pub fn flag(name: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// Флаг, у которого важно различать «не задан» и «выключен».
+/// A flag where it's important to distinguish “not set” from “disabled.”
 pub fn flag_opt(name: &str) -> Option<bool> {
     std::env::var(name).ok().map(|v| {
         matches!(
@@ -34,49 +34,59 @@ pub fn flag_opt(name: &str) -> Option<bool> {
     })
 }
 
-/// Непустая строка из окружения (пустое значение = «не задано»).
+/// A non-empty string from the environment (an empty value means “not set”).
 pub fn str_var(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|s| !s.trim().is_empty())
 }
 
-/// Непустой секрет из окружения (пробелы значимы — не тримим).
+/// A non-empty secret from the environment (spaces are significant — do not trim).
 pub fn secret_var(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|s| !s.is_empty())
 }
 
 #[derive(Debug, Clone)]
 pub struct Config {
-    /// Активный продукт платформы — задаёт схему объекта, набор плагинов и
-    /// модель ролей.
+    /// The active platform product — defines the object schema, plugin set, and role model.
     pub product: String,
     pub bind_addr: SocketAddr,
     pub database_url: Option<String>,
-    /// Максимум соединений в пуле Postgres. None — дефолт deadpool (`num_cpus * 4`).
-    /// На проде задаётся под `max_connections` БД и число подов.
+    /// Maximum number of connections in the Postgres pool. None uses the deadpool default
+    /// (`num_cpus * 4`). In production, set this in line with the database's `max_connections` and
+    /// the number of pods.
     pub db_pool_max_size: Option<usize>,
-    /// Redis для кросс-инстансной шины событий (multi-instance/autoscaling).
+    /// Redis for the cross-instance event bus (multi-instance/autoscaling).
     pub redis_url: Option<String>,
-    /// Прод-режим (`PROD_MODE=true`). Включает прод-инварианты: требует Postgres
-    /// (in-memory фоллбэк не шарится между репликами), требует непустой секрет
-    /// сессий, по умолчанию выключает демо-данные.
+    /// Production mode (`PROD_MODE=true`). Enables production invariants: requires Postgres (the
+    /// in-memory fallback is not shared across replicas), requires a non-empty session secret, and
+    /// disables demo data by default.
     pub prod_mode: bool,
-    /// Разрешённые CORS-origin'ы (CSV). None — проницаемый CORS (dev).
+    /// Allowed CORS origins (CSV). None allows all origins (dev).
     pub cors_allowed_origins: Option<String>,
-    /// Наполнять ли демо-данными. По умолчанию: dev — да, прод — нет.
-    /// Что считать демо-данными, решает каждый плагин сам.
+    /// Whether to seed demo data. Default: yes in dev, no in production. Each plugin decides what
+    /// counts as demo data.
     pub seed_demo_data: bool,
-    /// Явно выключенные плагины (`PLUGINS_DISABLED=notifications,mdm`).
+    /// Explicitly disabled plugins (`PLUGINS_DISABLED=notifications,mdm`).
     pub plugins_disabled: Vec<String>,
 }
 
+pub fn disabled_plugins() -> Vec<String> {
+    std::env::var("PLUGINS_DISABLED")
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
 impl Config {
-    /// Прочитать конфигурацию платформы. `default_product` — что считать
-    /// продуктом, если `PRODUCT` не задан (совместимость со старыми конфигами).
+    /// Read platform configuration. `default_product` specifies the product to use if `PRODUCT` is
+    /// not set (for compatibility with older configs).
     pub fn from_env(default_product: &str) -> anyhow::Result<Self> {
         let bind = std::env::var("BIND_ADDR").unwrap_or_else(|_| "0.0.0.0:8080".into());
         let bind_addr: SocketAddr = bind
             .parse()
-            .map_err(|e| anyhow::anyhow!("некорректный BIND_ADDR «{bind}»: {e}"))?;
+            .map_err(|e| anyhow::anyhow!("invalid BIND_ADDR “{bind}”: {e}"))?;
 
         let db_pool_max_size = match std::env::var("DB_POOL_MAX_SIZE") {
             Ok(v) => {
@@ -92,7 +102,7 @@ impl Config {
             Err(_) => None,
         };
 
-        // PROD_MODE — главный прод-переключатель (бывш. REQUIRE_DATABASE).
+        // PROD_MODE is the primary production switch (formerly REQUIRE_DATABASE).
         let prod_mode = flag("PROD_MODE") || flag("REQUIRE_DATABASE");
 
         let cors_allowed_origins = str_var("CORS_ALLOWED_ORIGINS");
@@ -102,7 +112,8 @@ impl Config {
             );
         }
 
-        // Демо-данные: явный SEED_DEMO_DATA побеждает; иначе в проде выключены.
+        // Demo data: explicit SEED_DEMO_DATA takes precedence; otherwise, it is disabled in
+        // production.
         let seed_demo_data = match std::env::var("SEED_DEMO_DATA") {
             Ok(v) => matches!(
                 v.trim().to_ascii_lowercase().as_str(),
@@ -122,15 +133,7 @@ impl Config {
             prod_mode,
             cors_allowed_origins,
             seed_demo_data,
-            plugins_disabled: std::env::var("PLUGINS_DISABLED")
-                .ok()
-                .map(|s| {
-                    s.split(',')
-                        .map(|p| p.trim().to_string())
-                        .filter(|p| !p.is_empty())
-                        .collect()
-                })
-                .unwrap_or_default(),
+            plugins_disabled: disabled_plugins(),
         })
     }
 }

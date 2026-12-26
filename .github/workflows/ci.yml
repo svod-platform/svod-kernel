@@ -1,12 +1,5 @@
 name: CI
 
-# Ядро платформы «Свод» проверяется ТАМ, где живёт. Приватных зависимостей у
-# него нет, поэтому и токен не нужен — в отличие от плагинов.
-# Раньше его тесты гонял
-# только продукт, да и то не гонял: крейты подключены к нему путём, но не входят
-# в его workspace — cargo их собирает, а юнит-тесты пропускает. После выноса
-# платформы в отдельные репозитории проверки молча замолчали, и так проехала
-# регрессия со снимком настроек.
 on:
   push:
     branches: [main]
@@ -19,14 +12,22 @@ concurrency:
 
 jobs:
   check:
-    name: Проверки крейта
-    # Раннер переключается переменной репозитория RUNNER (Settings → Variables):
-    # пусто — раннеры GitHub, `self-hosted` — свой.
+    name: Crate checks
     runs-on: ${{ vars.RUNNER || 'ubuntu-latest' }}
+    defaults:
+      run:
+        working-directory: svod-kernel
     steps:
       - uses: actions/checkout@v4
-
-      # diesel с postgres_backend линкуется с libpq.
+        with:
+          path: svod-kernel
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: svod-platform/svod-tracing
+          token: ${{ secrets.SVOD_READ_TOKEN || github.token }}
+          path: svod-tracing
+          persist-credentials: false
       - name: Install libpq
         run: sudo apt-get update && sudo apt-get install -y libpq-dev
 
@@ -37,6 +38,8 @@ jobs:
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: svod-kernel
 
       - name: Format
         run: cargo fmt --all -- --check

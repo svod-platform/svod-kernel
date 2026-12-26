@@ -1,13 +1,16 @@
 [package]
 name = "svod-kernel"
 version = "0.4.0"
-# Версионируется независимо от продукта: совместимость с ядром и другими
-# плагинами объявлена в паспорте (`PluginManifest`) и проверяется на старте.
+# Versioned independently of the product: compatibility with the core and other plugins is declared
+# in the manifest (`PluginManifest`) and checked at startup.
 edition = "2024"
+description = "SVOD platform contracts, service registry and plugin lifecycle."
+license = "Apache-2.0"
+repository = "https://github.com/svod-platform/svod-kernel"
 
-# Ядро платформы «Свод»: словарь портов и типов, реестр служб, загрузчик
-# плагинов, схема-движок. Не зависит от инфраструктуры и HTTP-обвязки продукта —
-# на него опираются и продукты, и плагины.
+# The SVOD platform core: a vocabulary of ports and types, service registry, plugin loader, and
+# schema engine. It does not depend on product infrastructure or HTTP integration; both applications
+# and plugins build on it.
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -16,15 +19,16 @@ jiff = "1.1.0"
 utoipa = { version = "6", features = ["axum_extras", "uuid"] }
 thiserror = "2"
 tracing = "0.1"
+svod-tracing = { path = "../svod-tracing", version = "0.1.0" }
 async-trait = "0.1"
-# Ошибки домена рендерятся в HTTP-ответ (AppError: IntoResponse).
-axum = "0.8"
-tokio = { version = "1", features = ["rt", "macros", "sync", "time"] }
-# Сессионная аутентификация: JWT-cookie + экстрактор текущего пользователя.
+# Render domain errors as HTTP responses (`AppError: IntoResponse`).
+axum = "0.8.9"
+tokio = { version = "1.55.0", features = ["rt", "macros", "sync", "time"] }
+# Session authentication: JWT cookie + current-user extractor.
 anyhow = "1"
-# Ручка хранилища (`storage`): тип пула соединений — общий словарь платформы,
-# чтобы каждый плагин мог принести СВОИ таблицы и запросы, а не дописывать их
-# в общий репозиторий продукта.
+# Storage handle (`storage`): the connection-pool type comes from the platform’s shared vocabulary,
+# so each plugin can provide ITS OWN tables and queries instead of adding them to the product’s
+# shared repository.
 diesel = { version = "2.4.1", default-features = false, features = [
 	"postgres_backend",
 	"uuid",
@@ -34,10 +38,10 @@ diesel = { version = "2.4.1", default-features = false, features = [
 ] }
 diesel-async = { version = "0.10", features = ["postgres", "deadpool"] }
 serde_plain = "1"
-# Проверка совместимости версий плагинов с ядром (паспорт плагина).
+# Check plugin version compatibility with the core (plugin manifest).
 semver = "1"
-# Потоковая отдача файлов (порт BlobStore): продукт, отдающий файлы через
-# приложение, не должен держать в памяти столько, сколько весит файл.
+# Stream file responses (BlobStore port): an application serving files must not need to hold as much
+# memory as the file’s size.
 bytes = "1"
 futures-core = "0.3"
 futures-util = { version = "0.3", default-features = false }

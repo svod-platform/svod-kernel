@@ -1,20 +1,18 @@
-//! Универсальные порты ядра.
+//! Generic core ports.
 //!
-//! Здесь остаются только те, что нужны ЛЮБОМУ проекту платформы. Порты доменов
-//! (каталог, аутентификация, MDM, справочники, уведомления) переехали к своим
-//! владельцам — ядро не должно знать их модель (фаза 6, шаг 3).
+//! The catalog, authentication, and notification ports are defined by their respective modules.
 use std::collections::HashMap;
 
 use async_trait::async_trait;
 
 use crate::error::ApiResult;
 
-/// Суб-порт: системные настройки (key/value).
+/// Sub-port: system settings (key/value).
 #[async_trait]
 pub trait SettingsRepo: Send + Sync {
-    /// Все системные настройки (key/value). Отсутствующие ключи → дефолты в домене.
+    /// All system settings (key/value). Missing keys use domain defaults.
     async fn get_settings(&self) -> ApiResult<HashMap<String, String>>;
-    /// Upsert набора настроек (по ключу).
+    /// Upsert a set of settings (by key).
     async fn put_settings(&self, kv: Vec<(String, String)>) -> ApiResult<()>;
 }
 

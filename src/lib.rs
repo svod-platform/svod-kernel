@@ -1,22 +1,22 @@
-//! `svod-kernel` — ядро платформы.
+//! `svod-kernel` is the platform kernel.
 //!
-//! Содержит доменные модели и порт хранилища (`domain`), общие ошибки API
-//! (`error`), шину событий (`events`), сессионную аутентификацию (`session`:
-//! экстрактор текущего пользователя, кодирование/декодирование JWT-cookie),
-//! проверку ссылок (`linkcheck`) и плагинную систему (`plugin`: трейт `Plugin`,
-//! реестр). Не зависит от инфраструктуры и HTTP-обвязки конкретного продукта —
-//! на него опираются и продукт `airegistry-api`, и плагины платформы.
+//! Contains domain models and the storage port (`domain`), common API errors (`error`), the event
+//! bus (`events`), session authentication (`session`: current-user extractor, JWT cookie
+//! encoding/decoding), link checking (`linkcheck`), and the plugin system (`plugin`: `Plugin`
+//! trait, registry). The application and plugins use the shared kernel without depending on the
+//! HTTP layer.
 use std::sync::Arc;
 
 pub mod authorship;
 pub mod authz;
-/// Версия ядра: её проверяют паспорта плагинов (`PluginManifest::kernel`).
+/// Kernel version, checked against plugin manifests (`PluginManifest::kernel`).
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub mod blobs;
 pub mod cache;
 pub mod config;
 pub mod datetime;
+pub mod diagnostics;
 pub mod dictionaries;
 pub mod directory;
 pub mod domain;
@@ -31,16 +31,15 @@ pub mod migrations;
 pub mod platform;
 pub mod plugin;
 pub mod product;
+pub mod runtime;
 pub mod search;
 pub mod session;
 pub mod settings_snapshot;
 pub mod storage;
 pub mod suggestions;
+pub mod telemetry;
 
-/// Состояние приложения для axum — реестр служб платформы.
+/// Application state for axum: the platform service registry.
 ///
-/// Раньше это был `Arc<dyn Repo>` — агрегат всех портов, из-за которого ядро
-/// знало домены всех плагинов. Теперь общий тип не несёт доменных методов:
-/// плагин достаёт СВОИ порты (`Platform::require`) и собирает свой контекст,
-/// который получает через `FromRef` (фаза 6, шаг 2).
+/// A module gets its ports through `Platform::require` and builds context for `FromRef`.
 pub type AppState = Arc<platform::Platform>;

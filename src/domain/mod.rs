@@ -1,5 +1,5 @@
-//! Доменный слой: модели, правила жизненного цикла, доступ, порт хранилища.
-//! Не зависит от HTTP-фреймворка и конкретной СУБД.
+//! Domain layer: models, lifecycle rules, access control, and storage port. Independent of the HTTP
+//! framework and specific database.
 pub mod access;
 pub mod models;
 pub mod repository;

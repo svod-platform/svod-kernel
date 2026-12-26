@@ -1,38 +1,31 @@
-//! Порт приёма справочных значений из внешнего источника.
+//! Accept values for reference catalogs from external sources.
 //!
-//! Корпоративная система (у нас MDM) присылает подразделения, кампусы,
-//! должности — а хранит и показывает их раздел справочников. Раньше приёмник
-//! обращался к его крейту напрямую: тумблер «выключить плагин» оставался
-//! фикцией, потому что код был связан компиляцией, и вынести плагины в разные
-//! репозитории было нельзя.
-//!
-//! Здесь контракт: приёмник знает, что справочники где-то есть, но не знает,
-//! кто именно их держит.
+//! The source provides values through this port and does not depend on the storage implementation.
 use async_trait::async_trait;
 
 use crate::error::ApiResult;
 
 #[async_trait]
 pub trait Dictionaries: Send + Sync {
-    /// Известен ли установке такой вид справочника.
+    /// Whether this installation knows this kind of reference catalog.
     ///
-    /// Неизвестный вид — не ошибка приёмника: состав справочников решает тот,
-    /// кто их держит, а внешняя система может прислать что угодно.
+    /// An unknown kind is not an error for the receiver: the party maintaining the catalogs decides
+    /// which ones exist, and an external system may send anything.
     fn knows_kind(&self, kind: &str) -> bool;
 
-    /// В какой вид справочника проецируется тип сообщения внешней системы.
+    /// Which reference catalog a message type from the external system maps to.
     ///
-    /// `None` — сопоставление не объявлено, и приёмник решает сам (обычно —
-    /// по встроенным правилам). Сопоставление принадлежит установке, а не коду
-    /// приёмника: состав справочников у каждого продукта свой.
+    /// `None` means no mapping is declared, so the receiver decides what to do (usually by applying
+    /// built-in rules). The mapping belongs to the installation, not the receiver's code: each
+    /// product has its own set of catalogs.
     fn kind_for_source_type(&self, _source_type: &str) -> Option<String> {
         None
     }
 
-    /// Принять или обновить запись внешнего источника.
+    /// Accept or update an entry from an external source.
     ///
-    /// `external_id` — идентификатор записи в системе-источнике: по нему
-    /// значение опознаётся при переименовании.
+    /// `external_id` is the entry's identifier in the source system; it identifies the value if it
+    /// is renamed.
     async fn upsert_external(
         &self,
         kind: &str,
@@ -43,8 +36,8 @@ pub trait Dictionaries: Send + Sync {
         active: bool,
     ) -> ApiResult<()>;
 
-    /// Удалить ВНЕШНЮЮ запись по идентификатору источника либо по значению.
-    /// Локальные записи не трогает. `true` — если что-то удалено.
+    /// Delete an EXTERNAL entry by source identifier or by value. Does not affect local entries.
+    /// `true` if anything was deleted.
     async fn delete_external(
         &self,
         kind: &str,
