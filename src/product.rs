@@ -1,42 +1,41 @@
-//! Состав серверной сборки.
+//! Server build composition.
 //!
-//! Приложение задаёт набор плагинов, схему объекта и модель ролей. Хост использует
-//! их при запуске приложения.
+//! The application supplies the plugin set, object schema and role model to the host at startup.
 use crate::authz::RoleModel;
 use crate::domain::schema::ObjectSchema;
 use crate::plugin::Plugin;
 use crate::storage::StorageMode;
 
 pub trait Product: Send + Sync {
-    /// Стабильный идентификатор (значение переменной `PRODUCT`).
+    /// Stable identifier (the value of the `PRODUCT` variable).
     fn id(&self) -> &'static str;
 
-    /// Человекочитаемое имя — для логов и интерфейса.
+    /// Human-readable name for logs and the UI.
     fn name(&self) -> &'static str;
 
-    /// Схема полей объекта: типы, поля, группы, обязательность, переводимость.
+    /// Object field schema: types, fields, groups, required status, and translatability.
     fn schema(&self) -> ObjectSchema;
 
-    /// Роли и возможности, доступные в приложении.
+    /// Roles and capabilities available in the application.
     fn role_model(&self) -> RoleModel;
 
-    /// Как сборка подключает и готовит хранилища.
+    /// How the build connects and prepares storage.
     fn storage_mode(&self) -> StorageMode;
 
-    /// Состав плагинов: и общие блоки платформы, и свой домен.
+    /// Plugin set: both shared platform components and the product's own domain.
     fn plugins(&self) -> Vec<Box<dyn Plugin>>;
 
-    /// Обернуть `/api/v1` слоями продукта (фильтры запросов поверх маршрутов
-    /// плагинов). Пути внутри — без префикса `/api/v1`. По умолчанию слоёв нет.
+    /// Wrap `/api/v1` in product layers (request filters applied over plugin routes). Paths inside
+    /// the layers omit the `/api/v1` prefix. No layers by default.
     ///
-    /// Здесь задаются общие правила для маршрутов нескольких плагинов,
-    /// например проверка области действия токена.
+    /// Define shared rules here for routes from multiple plugins, such as checking the token's
+    /// scope.
     fn layer(&self, api: axum::Router, _state: &crate::AppState) -> axum::Router {
         api
     }
 }
 
-/// Каталог продуктов сборки: из чего хост может выбирать.
+/// Build product catalog: the products the host can choose from.
 pub struct Products(Vec<Box<dyn Product>>);
 
 impl Products {
@@ -44,25 +43,24 @@ impl Products {
         Products(products)
     }
 
-    /// Продукт по идентификатору.
+    /// Product by ID.
     pub fn find(&self, id: &str) -> Option<&dyn Product> {
         self.0.iter().find(|p| p.id() == id).map(|p| p.as_ref())
     }
 
-    /// Идентификаторы всех продуктов сборки (для сообщения об ошибке).
+    /// IDs of all products in the build (for the error message).
     pub fn ids(&self) -> Vec<&'static str> {
         self.0.iter().map(|p| p.id()).collect()
     }
 }
 
-/// Сведения о продукте, которые видит интерфейс.
+/// Product information visible to the UI.
 ///
-/// Версия здесь — версия ХОСТА продукта (его `CARGO_PKG_VERSION`), а не
-/// платформенного плагина. Это не мелочь: `/config` показывает её
-/// пользователю, а выкат беты штампует версию из тега именно в манифест
-/// хоста. Пока эндпоинт отдавал `env!("CARGO_PKG_VERSION")` своего крейта, в
-/// интерфейс уходила версия плагина — образ помечен одним, приложение
-/// рапортует другое.
+/// The version here is the product HOST version (its `CARGO_PKG_VERSION`), not the platform plugin
+/// version. This matters: `/config` shows it to the user, and beta releases stamp the version from
+/// the tag into the host manifest. When the endpoint returned `env!("CARGO_PKG_VERSION")` from its
+/// own crate, the UI showed the plugin version—the image had one version label, while the
+/// application reported another.
 #[derive(Debug, Clone)]
 pub struct ProductInfo {
     pub id: &'static str,

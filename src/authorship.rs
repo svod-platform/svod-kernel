@@ -1,20 +1,19 @@
-//! Перенос авторства при смене логина.
+//! Transfer authorship when a login changes.
 //!
-//! Каждый модуль обновляет свои записи: каталог переносит объекты,
-//! а модуль уведомлений меняет адресата.
+//! Each module updates its own records: the catalog transfers objects, and the notification module
+//! changes the recipient.
 
-/// Переносит авторство при смене логина, например при переходе с пароля на OIDC.
+/// Transfer authorship when a login changes, for example when switching from a password to OIDC.
 ///
-/// Контракт ядра, источник — владелец данных (каталог).
+/// Core contract; the data owner (catalog) provides the implementation.
 #[async_trait::async_trait]
 pub trait Authorship: Send + Sync {
-    /// Перенести авторство с одной личности на другую. Возвращает число
-    /// затронутых записей.
+    /// Transfer authorship from one identity to another. Returns the number of affected records.
     async fn reassign(&self, from: String, to: String) -> u64;
 }
 
-/// Вызвать всех поставщиков в порядке регистрации и сложить их результаты.
-/// Без поставщиков вернёт 0. Если сумма не помещается в `u64`, вернёт `u64::MAX`.
+/// Call all providers in registration order and sum their results. Returns 0 if there are no
+/// providers. Returns `u64::MAX` if the sum does not fit in `u64`.
 pub async fn reassign(p: &crate::AppState, from: String, to: String) -> u64 {
     let Some((last, rest)) = p.authorship_providers().split_last() else {
         return 0;

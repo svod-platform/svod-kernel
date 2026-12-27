@@ -1,7 +1,7 @@
-//! Сессионную личность устанавливает SessionLayer после проверки серверной сессии.
+//! SessionLayer sets the session identity after validating the server-side session.
 //!
-//! Ядро задаёт контракты сессии и экстрактор текущего пользователя (`CurrentUser`).
-//! Способ входа и проверку сессии реализует auth-плагин.
+//! The core defines the session contracts and the current-user extractor (`CurrentUser`). The auth
+//! plugin implements sign-in and session validation.
 use std::convert::Infallible;
 
 use axum::extract::FromRequestParts;
@@ -9,17 +9,17 @@ use axum::http::{HeaderName, request::Parts};
 
 use crate::domain::access::AuthUser;
 
-/// Имя cookie нашей сессии.
+/// Our session cookie name.
 pub const COOKIE: &str = "session";
 
-/// Ключ приложения для подписания промежуточных токенов.
+/// Application key for signing intermediate tokens.
 pub trait Session: Send + Sync {
-    /// Секрет подписи для продуктовых токенов (например,
-    /// промежуточный pre-2FA токен плагина входа).
+    /// Signing secret for application tokens (for example, the auth plugin's intermediate pre-2FA
+    /// token).
     fn signing_secret(&self) -> &str;
 
-    /// Совпадает ли секрет с переданным (проверка «секрет не дефолтный» для
-    /// экрана первичной настройки — само значение наружу не отдаём).
+    /// Whether the secret matches the provided value (used to check that the secret is not the
+    /// default on the initial setup screen; the value itself is not exposed).
     fn is_dev_secret(&self, dev: &str) -> bool {
         self.signing_secret() == dev
     }
@@ -27,16 +27,16 @@ pub trait Session: Send + Sync {
 
 crate::port!(dyn Session, "Session");
 
-/// Личность из проверенной сессии передаётся через [`SessionUser`].
+/// Identity from the validated session, passed through [`SessionUser`].
 pub trait SessionLayer: Send + Sync {
     fn wrap(&self, app: axum::Router, state: &crate::AppState) -> axum::Router;
 
-    /// Имена cookie и заголовка для запросов из оболочки хоста.
+    /// Cookie and header names for requests from the host shell.
     fn csrf_transport(&self) -> Option<(&str, &str)> {
         None
     }
 
-    /// Дополнительные заголовки запроса, разрешаемые CORS.
+    /// Additional request headers allowed by CORS.
     fn request_headers(&self) -> Vec<HeaderName> {
         Vec::new()
     }
@@ -44,23 +44,23 @@ pub trait SessionLayer: Send + Sync {
 
 crate::port!(dyn SessionLayer, "SessionLayer");
 
-/// Хост регистрирует этот маркер, если подключает [`SessionLayer`] к роутеру.
+/// The host registers this marker when attaching [`SessionLayer`] to the router.
 pub struct SessionLayerHost;
 
 crate::port!(SessionLayerHost, "SessionLayerHost");
 
-/// Личность из проверенной сессии, которую middleware кладёт в extensions запроса.
+/// Identity from the validated session, which the middleware places in the request extensions.
 #[derive(Clone)]
 pub struct SessionUser(pub AuthUser);
 
-/// Резолвер долгоживущих API-токенов (`mytask_*`). Плагин входа хранит токены
-/// (SHA-256) и по предъявленному plaintext возвращает личность. Ядро не знает,
-/// где они лежат — только контракт. Служба отсутствует в реестре → bearer-
-/// аутентификация просто выключена (остаётся только cookie-сессия).
+/// Resolver for long-lived API tokens (`svod_*`). The auth plugin stores tokens (SHA-256) and
+/// returns an identity for a presented plaintext token. The core does not know where they are
+/// stored — only the contract. If the service is absent from the registry, Bearer authentication is
+/// simply disabled (cookie sessions remain available).
 #[async_trait::async_trait]
 pub trait ApiTokenResolver: Send + Sync {
-    /// Разобрать plaintext-токен в личность. `model` — модель ролей приложения
-    /// (попадает в личность). `None` — токен неизвестен/отозван/просрочен.
+    /// Resolve a plaintext token to an identity. `model` is the application's role model (included
+    /// in the identity). `None` means the token is unknown, revoked, or expired.
     async fn resolve(
         &self,
         plaintext: &str,
@@ -70,21 +70,20 @@ pub trait ApiTokenResolver: Send + Sync {
 
 crate::port!(dyn ApiTokenResolver, "ApiTokenResolver");
 
-/// Разбор Bearer-токена от внешнего провайдера входа (OIDC/Keycloak) в личность.
+/// Resolve a Bearer token from an external identity provider (OIDC/Keycloak) to an identity.
 ///
-/// Зачем отдельный порт, а не расширение [`ApiTokenResolver`]. Это разные вещи
-/// по своей природе: API-токен выпускаем мы и храним у себя, его можно отозвать
-/// одной строкой в базе; токен OIDC выпускает чужой сервер, и проверяется он
-/// подписью, сроком и издателем. Смешивать их в одном резолвере значит
-/// однажды перепутать, кто кому доверяет.
+/// Why use a separate port instead of extending [`ApiTokenResolver`]? These are fundamentally
+/// different: we issue API tokens and store them ourselves; a token can be revoked with one
+/// database row. OIDC tokens are issued by an external server and validated by signature, expiry,
+/// and issuer. Combining them in one resolver could eventually lead to confusion about who trusts
+/// whom.
 #[async_trait::async_trait]
 pub trait OidcTokenResolver: Send + Sync {
-    /// Проверить токен и вернуть личность. `None` — подпись не сошлась, срок
-    /// вышел, издатель чужой ЛИБО такого человека нет в наших учётках.
+    /// Validate a token and return an identity. `None` means the signature is invalid, the token
+    /// has expired, the issuer is foreign, OR the person has no account in our system.
     ///
-    /// Последнее — намеренно: провайдер может выдать токен кому угодно из
-    /// своего каталога, а у нас работают девять человек. Незнакомец с
-    /// технически валидным токеном должен остаться гостем.
+    /// The last case is intentional: a provider can issue a token to anyone in its directory, while
+    /// we have nine employees. A stranger with a technically valid token must remain a guest.
     async fn resolve(
         &self,
         bearer: &str,
@@ -94,8 +93,15 @@ pub trait OidcTokenResolver: Send + Sync {
 
 crate::port!(dyn OidcTokenResolver, "OidcTokenResolver");
 
-/// Bearer-токен из заголовка `Authorization` (без префикса `Bearer `). None —
-/// заголовка нет или он не Bearer.
+pub const API_TOKEN_PREFIX: &str = "svod_";
+
+/// Recognize previously issued opaque tokens without sending them to an OIDC provider.
+pub fn is_api_token(token: &str) -> bool {
+    token.starts_with(API_TOKEN_PREFIX) || token.starts_with("mytask_")
+}
+
+/// Bearer token from the `Authorization` header (without the `Bearer ` prefix). None if the header
+/// is missing or is not Bearer.
 pub fn bearer_token(headers: &axum::http::HeaderMap) -> Option<&str> {
     let raw = headers
         .get(axum::http::header::AUTHORIZATION)?
@@ -107,8 +113,8 @@ pub fn bearer_token(headers: &axum::http::HeaderMap) -> Option<&str> {
         .filter(|t| !t.is_empty())
 }
 
-/// Текущий пользователь из cookie-сессии или API-токена (`Authorization: Bearer
-/// mytask_…`). Нет валидной сессии/токена → гость (читатель публичных сведений).
+/// Current user from a cookie session or API token (`Authorization: Bearer svod_…`). No valid
+/// session or token means guest (can read public information).
 pub struct CurrentUser(pub AuthUser);
 
 impl<S> FromRequestParts<S> for CurrentUser
@@ -121,27 +127,27 @@ where
         use axum::extract::FromRef;
 
         let platform = crate::AppState::from_ref(state);
-        // 1) Сессия (основной путь UI).
+        // 1) Session (the primary UI path).
         if let Some(user) = parts.extensions.get::<SessionUser>() {
             return Ok(CurrentUser(user.0.clone()));
         }
 
         let model = platform.get::<crate::authz::RoleModel>();
         let mut user = None;
-        // 2) Нет валидной сессии — пробуем API-токен `Authorization: Bearer
-        //    mytask_…` (агенты/интеграции). Резолвер приносит плагин входа.
+        // 2) Without a valid session, try the API token.
+        //    The authentication plugin provides the resolver.
         if user.is_none()
             && let Some(tok) = bearer_token(&parts.headers)
-            && tok.starts_with("mytask_")
+            && is_api_token(tok)
             && let Some(resolver) = platform.get::<dyn ApiTokenResolver>()
         {
             user = resolver.resolve(tok, model.clone()).await;
         }
-        // 3) Bearer-токен внешнего провайдера проверяет плагин входа.
-        //    Он также связывает токен с активной учётной записью.
+        // 3) The auth plugin validates the external provider's Bearer token.
+        //    It also links the token to an active account.
         if user.is_none()
             && let Some(tok) = bearer_token(&parts.headers)
-            && !tok.starts_with("mytask_")
+            && !is_api_token(tok)
             && let Some(resolver) = platform.get::<dyn OidcTokenResolver>()
         {
             user = resolver.resolve(tok, model.clone()).await;
@@ -174,7 +180,7 @@ mod tests {
     #[async_trait::async_trait]
     impl ApiTokenResolver for Tokens {
         async fn resolve(&self, token: &str, model: Option<Arc<RoleModel>>) -> Option<AuthUser> {
-            (token == "mytask_valid").then(|| auth_user("api", model))
+            matches!(token, "svod_valid" | "mytask_valid").then(|| auth_user("api", model))
         }
     }
 
@@ -217,7 +223,7 @@ mod tests {
     #[tokio::test]
     async fn managed_session_takes_precedence_over_bearer() {
         let state = state();
-        let user = extract(&state, true, Some("Bearer mytask_valid")).await;
+        let user = extract(&state, true, Some("Bearer svod_valid")).await;
         assert_eq!(user.uid(), "managed");
     }
 
@@ -228,8 +234,10 @@ mod tests {
         assert!(guest.is_guest());
         assert_eq!(guest.uid(), "");
 
-        let api = extract(&state, false, Some("Bearer mytask_valid")).await;
-        assert_eq!(api.uid(), "api");
+        for header in ["Bearer svod_valid", "Bearer mytask_valid"] {
+            let api = extract(&state, false, Some(header)).await;
+            assert_eq!(api.uid(), "api");
+        }
 
         let oidc = extract(&state, false, Some("Bearer external")).await;
         assert_eq!(oidc.uid(), "oidc");

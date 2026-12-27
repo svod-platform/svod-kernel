@@ -1,11 +1,11 @@
-//! Системные настройки платформы (типизированный вид над key/value).
-//! Хранятся как строки в `app_settings`; здесь — дефолты, парсинг и сериализация.
+//! Typed view of the platform's system settings over key/value pairs. Stored as strings in
+//! `app_settings`; this module provides defaults, parsing, and serialization.
 use std::collections::HashMap;
 
-/// Режим шифрования SMTP-соединения.
-/// - `None` — без шифрования (порт 25, локальные sink'и 1025/2525);
-/// - `StartTls` — апгрейд до TLS командой STARTTLS (submission, обычно 587);
-/// - `Tls` — implicit TLS / SMTPS с начала соединения (обычно 465).
+/// SMTP connection encryption mode.
+/// - `None` — no encryption (port 25, local sinks 1025/2525);
+/// - `StartTls` — upgrade to TLS with the STARTTLS command (submission, usually 587);
+/// - `Tls` — implicit TLS / SMTPS from the start of the connection (usually 465).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SmtpSecurity {
     None,
@@ -30,8 +30,8 @@ impl SmtpSecurity {
     }
 }
 
-/// Текущие настройки. Секреты (пароли/токены) хранятся здесь, но наружу (в API)
-/// не отдаются — только признак «задано».
+/// Current settings. Secrets (passwords/tokens) are stored here but not exposed through the API;
+/// only whether a value is set is returned.
 #[derive(Debug, Clone)]
 pub struct Settings {
     pub org_name: String,
@@ -41,65 +41,65 @@ pub struct Settings {
     pub smtp_security: SmtpSecurity,
     pub smtp_username: String,
     pub smtp_password: String,
-    /// Адрес отправителя (From).
+    /// Sender address (From).
     pub smtp_from: String,
 
-    // Настройки OIDC.
-    /// URL издателя OIDC. Пустое значение отключает вход через провайдера.
+    // OIDC settings.
+    /// OIDC issuer URL. An empty value disables provider sign-in.
     pub oidc_issuer: String,
     pub oidc_client_id: String,
     pub oidc_client_secret: String,
-    /// Куда Keycloak вернёт код (.../api/v1/auth/oidc/callback).
+    /// Where Keycloak redirects the code (.../api/v1/auth/oidc/callback).
     pub oidc_redirect_uri: String,
-    /// Куда увести браузер после успешного входа (SPA).
+    /// Where to redirect the browser after successful sign-in (SPA).
     pub oidc_post_login_url: String,
 
-    // ── Приёмник MDM (входящий webhook) ─────────────────────────
-    /// Токен в заголовке `X-MDM-Token`.
+    // ── MDM receiver (incoming webhook) ─────────────────────────
+    /// Token in the `X-MDM-Token` header.
     pub mdm_webhook_token: String,
-    /// Basic Auth для входящего webhook'а (логин/пароль).
+    /// Basic Auth for the incoming webhook (username/password).
     pub mdm_basic_user: String,
     pub mdm_basic_password: String,
 
-    // ── Исходящие вызовы в ESB ──────────────────────────────────
-    /// База ESB; пусто — исходящие выключены.
+    // ── Outbound calls to ESB ──────────────────────────────────
+    /// ESB base URL; empty disables outbound calls.
     pub esb_base_url: String,
     pub esb_username: String,
     pub esb_password: String,
-    /// Наше имя системы-подписчика в MDM (`source_system_name`).
+    /// Our subscriber system name in MDM (`source_system_name`).
     pub esb_source_system_name: String,
-    // Публичные настройки отображения (footer/страница помощи), редактируются в админке.
-    /// Ссылка на инструкции (footer + страница помощи). Пусто → дефолт на фронте/в config.
+    // Public display settings (footer/help page), editable in the admin UI.
+    /// Link to instructions (footer + help page). Empty → frontend/config default.
     pub instructions_url: String,
-    /// Почта поддержки (страница помощи).
+    /// Support email (help page).
     pub support_email: String,
-    /// Телефон поддержки (пусто → не показывать).
+    /// Support phone (empty → do not show).
     pub support_phone: String,
-    /// Внутренний телефон поддержки (пусто → не показывать).
+    /// Internal support phone (empty → do not show).
     pub support_ext: String,
 
-    // Настройки LLM-шлюза.
-    /// Полный URL completions-эндпоинта (Open WebUI/Ollama-совместимый).
+    // LLM gateway settings.
+    /// Full URL of the completions endpoint (Open WebUI/Ollama-compatible).
     pub webui_url: String,
-    /// Bearer-токен LLM-шлюза (наружу не отдаётся, только признак «задан»).
+    /// LLM gateway bearer token (not exposed; only whether a value is set is returned).
     pub webui_token: String,
-    /// Идентификатор модели на шлюзе.
+    /// Model identifier on the gateway.
     pub webui_model: String,
-    /// Системный промпт (опционально).
+    /// System prompt (optional).
     pub webui_system_prompt: String,
-    /// Логины, которым НЕ слать письма, адресованные роли целиком (всем
-    /// модераторам/администраторам: «новая версия на проверку» и подобное).
-    /// Письма, адресованные человеку лично (он автор), уходят как обычно.
+    /// Logins to exclude from emails addressed to an entire role (all moderators/administrators:
+    /// “new version for review” and similar). Emails addressed to a person directly (because they
+    /// are the author) are sent as usual.
     pub notify_email_exclude: Vec<String>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Settings {
-            org_name: "Реестр ИИ-сервисов и моделей НИУ ВШЭ".into(),
+            org_name: "SVOD".into(),
             email_enabled: false,
             smtp_host: String::new(),
-            smtp_port: 1025, // дефолт локального sink (MailHog/maildev)
+            smtp_port: 1025, // Default local sink (MailHog/maildev).
             smtp_security: SmtpSecurity::None,
             smtp_username: String::new(),
             smtp_password: String::new(),
@@ -130,7 +130,7 @@ impl Default for Settings {
 }
 
 impl Settings {
-    /// Сборка из key/value с применением дефолтов для отсутствующих ключей.
+    /// Build from key/value pairs, applying defaults for missing keys.
     pub fn from_map(m: &HashMap<String, String>) -> Self {
         let mut s = Settings::default();
         if let Some(v) = m.get("org_name") {
@@ -230,7 +230,7 @@ impl Settings {
         s
     }
 
-    /// Плоский набор key/value для записи.
+    /// Flat key/value set for storage.
     pub fn to_pairs(&self) -> Vec<(String, String)> {
         vec![
             ("org_name".into(), self.org_name.clone()),
@@ -280,36 +280,39 @@ impl Settings {
         ]
     }
 
-    /// Email-канал считается настроенным (можно отправлять), если он включён
-    /// и заданы хост и адрес отправителя.
+    /// The email channel is configured (can send) when enabled and both the host and sender address
+    /// are set.
     pub fn email_configured(&self) -> bool {
         self.email_enabled && !self.smtp_host.trim().is_empty() && !self.smtp_from.trim().is_empty()
     }
 
-    /// Вход через OIDC настроен, если задан issuer.
+    /// Static OIDC needs an issuer and explicit client credentials.
     pub fn oidc_configured(&self) -> bool {
         !self.oidc_issuer.trim().is_empty()
+            && !self.oidc_client_id.trim().is_empty()
+            && !self.oidc_client_secret.trim().is_empty()
     }
 
-    /// Приёмник MDM включён, если задан токен ИЛИ пара Basic (логин+пароль).
+    /// The MDM receiver is enabled when the token OR the Basic Auth pair (username+password) is
+    /// set.
     pub fn mdm_configured(&self) -> bool {
         !self.mdm_webhook_token.trim().is_empty()
             || (!self.mdm_basic_user.trim().is_empty() && !self.mdm_basic_password.is_empty())
     }
 
-    /// Исходящие вызовы в ESB настроены, если задана база.
+    /// Outbound calls to ESB are configured when the base URL is set.
     pub fn esb_configured(&self) -> bool {
         !self.esb_base_url.trim().is_empty()
     }
 
-    /// LLM-микросервис настроен, если задан URL completions-эндпоинта.
+    /// The LLM microservice is configured when the completions endpoint URL is set.
     pub fn llm_configured(&self) -> bool {
         !self.webui_url.trim().is_empty()
     }
 }
 
-/// Переопределения настроек из окружения. Заданные (`Some`) поля перекрывают БД
-/// и показываются в админке read-only («задано через окружение»).
+/// Environment-based setting overrides. Set (`Some`) fields override the database and appear
+/// read-only in the admin UI (“set via environment”).
 #[derive(Debug, Clone, Default)]
 pub struct EnvOverrides {
     pub org_name: Option<String>,
@@ -339,7 +342,8 @@ pub struct EnvOverrides {
 }
 
 impl EnvOverrides {
-    /// Применить env-переопределения поверх настроек (env побеждает БД).
+    /// Apply environment overrides over the settings (environment takes precedence over the
+    /// database).
     pub fn apply(&self, s: &mut Settings) {
         if let Some(v) = &self.org_name {
             s.org_name = v.clone();
@@ -415,7 +419,7 @@ impl EnvOverrides {
         }
     }
 
-    /// Ключи полей (имена в DTO), заданных через env — фронт делает их read-only.
+    /// Field keys (DTO names) set via environment; the frontend makes them read-only.
     pub fn locked_keys(&self) -> Vec<String> {
         let mut k = Vec::new();
         let mut add = |cond: bool, key: &str| {

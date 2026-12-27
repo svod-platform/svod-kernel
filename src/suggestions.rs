@@ -1,24 +1,23 @@
-//! Подсказки на основе сохранённых значений.
+//! Suggestions based on stored values.
 //!
-//! Справочники показывают не только заведённые записи, но и значения, реально
-//! встречающиеся в карточках (подразделения, владельцы). Откуда их брать, знает
-//! владелец объектов — каталог, — а не плагин справочников. Поэтому здесь
-//! контракт, а источник регистрирует продукт при старте.
+//! Catalogs show not only created records, but also values actually found in cards (departments,
+//! owners). The catalog, as object owner, knows where to get them; the catalog plugin does not. So
+//! this defines the contract, and the application registers the source at startup.
 //!
-//! Раньше справочники ходили в порт объектов напрямую: сцепку прятал общий
-//! агрегат хранилища.
+//! Previously, catalogs called the object port directly; the shared storage aggregate hid the
+//! coupling.
 
-/// Значения «из жизни» для вида справочника: что уже встречается в данных.
+/// “From the field” values for a catalog type: values already found in the data.
 ///
-/// Контракт ядра, источник — владелец данных (у нас каталог карточек). Раньше
-/// провайдер лежал в глобальном `OnceLock` — со всеми последствиями для двух
-/// приложений в одном процессе.
+/// Core contract; the data owner is the source (here, the card catalog). Previously, the provider
+/// lived in a global `OnceLock`, with all the consequences that has for two applications in one
+/// process.
 #[async_trait::async_trait]
 pub trait Suggestions: Send + Sync {
     async fn values(&self, kind: &str) -> Vec<String>;
 }
 
-/// Подсказки приложения (пусто, если источник не зарегистрирован).
+/// Application suggestions (empty if no source is registered).
 pub async fn values(p: &crate::AppState, kind: &str) -> Vec<String> {
     match p.get::<dyn Suggestions>() {
         Some(s) => s.values(kind).await,

@@ -1,21 +1,17 @@
-//! Извлечение данных запроса с человеческим отказом.
+//! Extract request data with a human-readable rejection.
 //!
-//! Штатные экстракторы axum при неверном теле или строке запроса отвечают своим
-//! текстом — служебным и по-английски: «Failed to deserialize the JSON body
-//! into the target type: missing field `title`». Этот текст видит пользователь.
-//! У продуктов платформы русский интерфейс (и языковой гейт в конвейере), а
-//! отказ — часть интерфейса, а не отладочный вывод.
+//! Axum includes deserialization details in rejection messages. Keep those details separate from
+//! the summary shown to users.
 //!
-//! Обёртки ниже ведут себя как обычные `Json`, `Query` и `Path`, но отказ
-//! приводят к общему виду ошибок приложения: понятная фраза по-русски и
-//! исходная подробность отдельным полем — она нужна тому, кто пишет клиент.
+//! These extractors preserve `Json`, `Query`, and `Path` behavior and return the shared application
+//! error format.
 use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
 use axum::extract::{FromRequest, FromRequestParts, Request};
 use axum::http::request::Parts;
 
 use crate::error::AppError;
 
-/// Тело запроса в JSON.
+/// JSON request body.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Json<T>(pub T);
 
@@ -30,14 +26,14 @@ where
         match axum::Json::<T>::from_request(req, state).await {
             Ok(axum::Json(value)) => Ok(Json(value)),
             Err(rejection) => Err(AppError::BadRequestWithDetails(
-                "Тело запроса не разобрано: проверьте состав и типы полей".into(),
+                "Could not parse request body: check field names and types".into(),
                 vec![rejection.body_text()],
             )),
         }
     }
 }
 
-/// Параметры строки запроса.
+/// Query string parameters.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Query<T>(pub T);
 
@@ -52,14 +48,14 @@ where
         match axum::extract::Query::<T>::from_request_parts(parts, state).await {
             Ok(axum::extract::Query(value)) => Ok(Query(value)),
             Err(rejection) => Err(AppError::BadRequestWithDetails(
-                "Параметры запроса не разобраны: проверьте их состав и значения".into(),
+                "Could not parse query parameters: check their names and values".into(),
                 vec![rejection.body_text()],
             )),
         }
     }
 }
 
-/// Части пути (идентификаторы в адресе).
+/// Path segments (IDs in the URL).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Path<T>(pub T);
 
@@ -73,21 +69,21 @@ where
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
         match axum::extract::Path::<T>::from_request_parts(parts, state).await {
             Ok(axum::extract::Path(value)) => Ok(Path(value)),
-            // Чаще всего сюда попадают с непохожим на идентификатор адресом:
-            // человек правил ссылку руками или перешёл по устаревшей.
+            // Most often, this happens when someone opens a URL that doesn't look like an ID: they
+            // edited the link by hand or followed an outdated one.
             Err(rejection) => Err(AppError::BadRequestWithDetails(
-                "Адрес запроса разобран неверно: проверьте идентификатор".into(),
+                "Could not parse request address: check the identifier".into(),
                 vec![rejection.body_text()],
             )),
         }
     }
 }
 
-/// Ответ в JSON.
+/// JSON response.
 ///
-/// Обёртка работает в обе стороны: обработчик и принимает ей тело, и отвечает
-/// им же. Иначе пришлось бы держать в одном файле два разных `Json` — из ядра
-/// для запроса и из axum для ответа, — и путать их при каждой правке.
+/// The wrapper works both ways: the handler accepts its body and responds with the same type.
+/// Otherwise, we'd need two different `Json` types in one file—the core one for the request and
+/// axum's for the response—and have to keep them straight with every change.
 impl<T: serde::Serialize> axum::response::IntoResponse for Json<T> {
     fn into_response(self) -> axum::response::Response {
         axum::Json(self.0).into_response()

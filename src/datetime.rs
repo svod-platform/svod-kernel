@@ -1,4 +1,4 @@
-//! Строковые метки времени в API, журнале и событиях СВОД.
+//! String timestamps in the API, logs, and SVOD events.
 #[cfg(unix)]
 use std::ffi::OsStr;
 
@@ -6,7 +6,7 @@ use std::ffi::OsStr;
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, ZonedDateTime, fmt::temporal::DateTimePrinter, tz::Offset};
 
-/// Текущий момент в локальном часовом поясе сервера.
+/// Current time in the server's local time zone.
 pub fn server_now() -> ZonedDateTime {
     #[cfg(unix)]
     {
@@ -23,7 +23,7 @@ pub fn server_now() -> ZonedDateTime {
 
 #[cfg(unix)]
 fn server_zone(tz_env: Option<&OsStr>, localtime: &OsStr) -> TimeZone {
-    // Chrono трактовал TZ=localtime как /etc/localtime, а Jiff ищет относительный путь.
+    // Chrono treated TZ=localtime as /etc/localtime, while Jiff looks for a relative path.
     if tz_env == Some(OsStr::new("localtime")) {
         return TimeZone::try_system_with_tz_env(Some(localtime.as_encoded_bytes()))
             .unwrap_or(TimeZone::UTC);
@@ -31,19 +31,19 @@ fn server_zone(tz_env: Option<&OsStr>, localtime: &OsStr) -> TimeZone {
     TimeZone::system()
 }
 
-/// Текущий момент со смещением сервера, без имени зоны в квадратных скобках.
+/// Current time with the server's offset, without a time zone name in square brackets.
 pub fn now_str() -> String {
     let now = server_now();
     rfc3339(now.timestamp(), now.offset())
 }
 
-/// UTC с числовым смещением `+00:00` для строковых полей API.
+/// UTC with the numeric offset `+00:00` for API string fields.
 pub fn utc_rfc3339(timestamp: Timestamp) -> String {
     rfc3339(timestamp, Offset::UTC)
 }
 
 fn rfc3339(timestamp: Timestamp, offset: Offset) -> String {
-    // В старых метках доли секунды занимают 0, 3, 6 или 9 цифр.
+    // In legacy timestamps, fractional seconds have 0, 3, 6, or 9 digits.
     let digits = match timestamp.subsec_nanosecond() {
         0 => 0,
         ns if ns % 1_000_000 == 0 => 3,
@@ -63,7 +63,7 @@ mod tests {
     #[test]
     fn localtime_preserves_date_and_year_across_midnight() -> anyhow::Result<()> {
         let path = std::env::temp_dir().join(format!("svod-tz-{}", uuid::Uuid::new_v4()));
-        // TZif v1: одна зона UTC+3 без переходов.
+        // TZif v1: one UTC+3 zone with no transitions.
         let mut tzif = [0; 54];
         tzif[..4].copy_from_slice(b"TZif");
         tzif[39] = 1;

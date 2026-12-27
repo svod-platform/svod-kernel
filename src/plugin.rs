@@ -1,16 +1,15 @@
-//! Плагинная система платформы (Phase 0).
+//! The platform plugin system (Phase 0).
 //!
-//! Плагин — это модуль/крейт, реализующий трейт [`Plugin`]: он вносит свои
-//! HTTP-маршруты и пункты навигации, а хост (`app::build_app`) собирает роутер
-//! из **включённых** плагинов. Включение/выключение — рантайм, через конфиг
-//! (`PLUGINS_DISABLED`), без изменения кода; добавить НОВЫЙ плагин = пересборка
-//! (компилируемая модель, как договорено).
+//! A plugin is a module/crate that implements the [`Plugin`] trait. It contributes its own HTTP
+//! routes and navigation items, and the host (`app::build_app`) builds the router from **enabled**
+//! plugins. Plugins can be enabled or disabled at runtime through configuration
+//! (`PLUGINS_DISABLED`), without changing the code; adding a NEW plugin requires a rebuild (the
+//! agreed compiled model).
 //!
-//! Пока плагины живут как внутрикрейтовые модули (`crate::plugins::*`). Границей
-//! является именно трейт — физическое извлечение в отдельные крейты станет
-//! механическим шагом, когда общее ядро (домен/шина/auth-сессия) переедет в
-//! `svod-kernel`. OpenAPI и миграции в этот заход остаются
-//! централизованными (агрегация из плагинов — следующий этап).
+//! For now, plugins live as modules within the crate (`crate::plugins::*`). The trait is the
+//! boundary; physically extracting them into separate crates will be a mechanical step once the
+//! shared core (domain/bus/auth session) moves to `svod-kernel`. OpenAPI and migrations remain
+//! centralized for this iteration (aggregation from plugins is a later stage).
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use axum::Router;
@@ -74,43 +73,43 @@ impl StaticPermissions {
     }
 }
 
-/// Паспорт плагина: идентификатор, зависимости и включён ли по умолчанию.
+/// Plugin manifest: identifier, dependencies, and whether it is enabled by default.
 #[derive(Clone, Debug)]
 pub struct PluginDep {
-    /// Идентификатор нужного плагина.
+    /// The identifier of the required plugin.
     pub id: &'static str,
-    /// Диапазон его версий, с которыми этот плагин совместим.
+    /// The range of versions of that plugin that this plugin is compatible with.
     pub version: &'static str,
 }
 
 pub struct PluginManifest {
-    /// Стабильный идентификатор (латиницей, kebab/snake) — по нему тумблер и `/config`.
+    /// Stable identifier (Latin characters, kebab/snake case), used by the toggle and `/config`.
     pub id: &'static str,
-    /// Человекочитаемое имя (для логов/админки).
+    /// Human-readable name (for logs/admin UI).
     pub name: &'static str,
-    /// Своя версия плагина (`env!("CARGO_PKG_VERSION")`).
+    /// The plugin's own version (`env!("CARGO_PKG_VERSION")`).
     ///
-    /// Плагины версионируются НЕЗАВИСИМО: у каждого свой цикл, и продукт
-    /// собирается из совместимых версий. Это же поле проверяется у зависимостей.
+    /// Plugins are versioned INDEPENDENTLY: each has its own release cycle, and the application is
+    /// built from compatible versions. This field is also checked for dependencies.
     pub version: &'static str,
-    /// Требование к версии ядра — semver-диапазон (`">=0.1, <0.2"`).
+    /// Core version requirement—a semver range (`">=0.1, <0.2"`).
     ///
-    /// Ядро — контракт плагина: его несовместимое изменение должно ловиться на
-    /// СТАРТЕ с внятным текстом, а не превращаться в странное поведение.
+    /// The core is the plugin contract: incompatible changes must be caught at STARTUP with a clear
+    /// message, not turn into unexpected behavior.
     pub kernel: &'static str,
-    /// Плагины, без которых этот не работает, с диапазоном версий каждого.
+    /// Plugins this one depends on, with a version range for each.
     pub deps: &'static [PluginDep],
-    /// Включён ли по умолчанию (если не выключен явно).
+    /// Whether enabled by default (unless explicitly disabled).
     pub default_enabled: bool,
-    /// Порты, без которых плагин не работает: имена (`ObjectRepo`, `BlobStore`…).
-    /// Проверяются на СТАРТЕ против реестра служб — несобранная зависимость
-    /// валит запуск с внятным текстом, а не всплывает в проде.
+    /// Ports the plugin requires: names (`ObjectRepo`, `BlobStore`…). Checked at STARTUP against
+    /// the service registry—an unsatisfied dependency fails startup with a clear message instead of
+    /// surfacing in production.
     pub requires: &'static [&'static str],
-    /// ПОРТЫ, которые плагин кладёт в реестр служб. Сверяются с реальностью на
-    /// старте: манифест не должен обещать того, чего нет.
+    /// PORTS the plugin adds to the service registry. Checked against reality at startup: the
+    /// manifest must not promise anything that is not there.
     pub provides: &'static [&'static str],
-    /// Метки возможностей модуля для журнала, например `config` и `settings`.
-    /// В отличие от портов, они не требуют регистрации в реестре служб.
+    /// Module capability labels for the log, such as `config` and `settings`. Unlike ports, they do
+    /// not need to be registered in the service registry.
     pub features: &'static [&'static str],
 }
 
@@ -126,99 +125,96 @@ pub trait LiveOpenApi: Send + Sync {
 }
 crate::port!(dyn LiveOpenApi, "LiveOpenApi");
 
-/// Вклад плагина в навигацию (метаданные пункта меню для фронта).
+/// The plugin's contribution to navigation (menu item metadata for the frontend).
 ///
-/// Фронт получает список включённых плагинов из `/config` и строит меню сам;
-/// здесь — серверная декларация на случай server-driven навигации/аудита.
+/// The frontend gets the list of enabled plugins from `/config` and builds the menu itself; this is
+/// the server-side declaration for server-driven navigation/auditing.
 #[derive(Clone, Debug)]
 pub struct NavContribution {
-    /// Путь SPA (напр. `/notifications`).
+    /// SPA path (e.g. `/notifications`).
     pub path: &'static str,
-    /// Иконка (класс PrimeIcons).
+    /// Icon (PrimeIcons class).
     pub icon: &'static str,
-    /// Ключ i18n подписи.
+    /// Label i18n key.
     pub label_key: &'static str,
-    /// Группа меню (напр. `showcase`/`work`).
+    /// Menu group (e.g. `showcase`/`work`).
     pub group: &'static str,
-    /// Минимальная роль для показа (`None` — любому авторизованному).
+    /// Minimum role required to show the item (`None` means any authenticated user).
     pub requires_role: Option<&'static str>,
 }
 
-/// Контракт плагина платформы.
-/// Жизненный цикл плагина: фазы идут в этом порядке, и на каждой доступно своё.
+/// Platform plugin contract. Plugin lifecycle: phases run in this order, and each phase has its own
+/// available resources.
 ///
-/// Порядок раньше нигде не был записан, а ошибка в нём молчаливая: плагин,
-/// прочитавший чужой порт слишком рано, получал не ошибку, а панику при старте
-/// либо — хуже — значение по умолчанию.
+/// The order was previously undocumented, and mistakes fail silently: a plugin that read another
+/// plugin's port too early got a startup panic rather than an error—or worse, a default value.
 ///
-/// | Фаза | Что можно | Чего ещё нет |
+/// | Phase | What is available | What is not available yet |
 /// |---|---|---|
-/// | [`Plugin::provide_ports`] | зарегистрировать СВОИ порты, прочитать то, что положил продукт (схему, модель ролей, факты установки), наполнить пустое хранилище | портов ДРУГИХ плагинов: они регистрируются в этой же фазе, порядок не гарантирован |
-/// | [`Plugin::wire`] | всё из реестра: реестр собран и проверен | эффективных настроек — они читаются из базы после |
-/// | [`Plugin::configure`] | настройки (и повторно при каждом сохранении в админке) | — |
+/// | [`Plugin::provide_ports`] | Register its OWN ports, read what the application provided (schema, role model, installation facts), populate empty storage | Ports from OTHER plugins: they register in this same phase, with no guaranteed order |
+/// | [`Plugin::wire`] | Everything in the registry: the registry is built and validated | Effective settings—they are read from the database later |
+/// | [`Plugin::configure`] | Settings (and again after each save in the admin UI) | — |
 ///
-/// Между `provide_ports` и `wire` хост проверяет манифесты: объявленные
-/// `requires` должны быть предоставлены, а объявленные `provides` — реально
-/// зарегистрированы.
+/// Between `provide_ports` and `wire`, the host validates manifests: declared `requires` must be
+/// provided, and declared `provides` must actually be registered.
 #[async_trait::async_trait]
 pub trait Plugin: Send + Sync {
-    /// Паспорт плагина.
+    /// Plugin manifest.
     fn manifest(&self) -> PluginManifest;
     /// Actions that can be assigned through RBAC while this module is enabled.
     fn permissions(&self) -> &'static [Permission] {
         &[]
     }
-    /// Суб-роутер плагина (без применённого состояния — хост применит одно общее).
+    /// Plugin sub-router (without applied state—the host applies one shared state).
     fn routes(&self) -> Router<AppState>;
-    /// Вклад в навигацию (по умолчанию — без пунктов).
+    /// Navigation contribution (empty by default).
     fn nav(&self) -> Vec<NavContribution> {
         Vec::new()
     }
 
-    /// Подключить хранилища, выполнить их миграции и зарегистрировать порты.
-    /// Плагин с хранилищем хоста объявляет `HostStorage` в `requires`.
-    /// Хук вызывается один раз при старте до `wire`.
+    /// Connect storage, run its migrations, and register ports. A plugin using host storage
+    /// declares `HostStorage` in `requires`. Called once at startup, before `wire`.
     async fn provide_ports(&self, _platform: &mut crate::platform::Platform) -> anyhow::Result<()> {
         Ok(())
     }
 
-    /// Подключить свои реализации ШВОВ платформы.
+    /// Connect its own platform SHIMS.
     ///
-    /// Швы (`directory`, `suggestions`, `authorship`, `events::notify`) — это
-    /// контракты ядра, которые кто-то должен закрыть. Раньше их закрывал хост, а
-    /// значит знал, что подсказки значений даёт каталог, а справочник людей —
-    /// плагин входа. Теперь плагин заявляет это сам, а хост лишь вызывает хук.
+    /// Shims (`directory`, `suggestions`, `authorship`, `events::notify`) are core contracts that
+    /// must be implemented by something. The host used to implement them, which meant it knew that
+    /// the catalog provided value suggestions and the sign-in plugin provided the people directory.
+    /// Now the plugin declares this itself, and the host simply calls the hook.
     ///
-    /// Вызывается ОДИН раз при старте, после регистрации портов в реестре служб.
+    /// Called exactly ONCE at startup, after ports have been registered in the service registry.
     fn wire(&self, _platform: &crate::AppState) {}
 
-    /// Применить настройки платформы к себе.
+    /// Apply platform settings to itself.
     ///
-    /// При запуске и после сохранения настроек каждый плагин читает свои поля.
+    /// At startup and after settings are saved, each plugin reads its own fields.
     fn configure(&self, _platform: &AppState, _settings: &crate::domain::settings::Settings) {}
 
-    /// SQL-миграции плагина для PostgreSQL, управляемого хостом.
+    /// Plugin SQL migrations for PostgreSQL managed by the host.
     fn migrations(&self) -> &'static [crate::migrations::Migration] {
         &[]
     }
 
-    /// Своя часть OpenAPI: пути и схемы, которые вносит плагин.
+    /// Plugin-contributed OpenAPI: paths and schemas.
     ///
-    /// Каждый модуль описывает свои маршруты и DTO, хост объединяет описания.
+    /// Each module describes its routes and DTOs; the host combines the descriptions.
     fn openapi(&self) -> Option<utoipa::openapi::OpenApi> {
         None
     }
 }
 
-/// Реестр плагинов: держит зарегистрированные плагины и множество выключенных,
-/// резолвит фактическую включённость (с учётом зависимостей) и собирает роутер.
+/// Plugin registry: stores registered plugins and the set of disabled plugins, resolves effective
+/// enabled status (including dependencies), and builds the router.
 pub struct PluginRegistry {
     plugins: Vec<Box<dyn Plugin>>,
     disabled: HashSet<String>,
 }
 
 impl PluginRegistry {
-    /// Новый реестр. `disabled` — идентификаторы, выключенные явно (из конфига).
+    /// Create a new registry. `disabled` contains IDs explicitly disabled in the config.
     pub fn new(disabled: impl IntoIterator<Item = String>) -> Self {
         Self {
             plugins: Vec::new(),
@@ -226,14 +222,14 @@ impl PluginRegistry {
         }
     }
 
-    /// Зарегистрировать плагин.
+    /// Register a plugin.
     pub fn register(&mut self, plugin: Box<dyn Plugin>) -> &mut Self {
         self.plugins.push(plugin);
         self
     }
 
-    /// Фактически выключен ли плагин: выключен явно, выключен по умолчанию,
-    /// либо выключена любая из его зависимостей (транзитивно).
+    /// Whether a plugin is effectively disabled: explicitly disabled, disabled by default, or
+    /// disabled because any of its dependencies is disabled (transitively).
     fn is_effectively_disabled(&self, id: &str) -> bool {
         let mut off: HashSet<String> = self.disabled.clone();
         for p in &self.plugins {
@@ -242,7 +238,7 @@ impl PluginRegistry {
                 off.insert(m.id.to_string());
             }
         }
-        // Распространяем на зависимых до стабилизации (небольшое число плагинов).
+        // Propagate to dependents until stable (the number of plugins is small).
         loop {
             let mut changed = false;
             for p in &self.plugins {
@@ -262,7 +258,7 @@ impl PluginRegistry {
         off.contains(id)
     }
 
-    /// Включённые плагины.
+    /// Enabled plugins.
     pub fn enabled(&self) -> Vec<&dyn Plugin> {
         self.plugins
             .iter()
@@ -271,7 +267,7 @@ impl PluginRegistry {
             .collect()
     }
 
-    /// Идентификаторы включённых плагинов (для `/config` → фронт).
+    /// IDs of enabled plugins (for `/config` → frontend).
     pub fn enabled_ids(&self) -> Vec<String> {
         self.enabled()
             .iter()
@@ -279,7 +275,7 @@ impl PluginRegistry {
             .collect()
     }
 
-    /// Роутер из маршрутов всех включённых плагинов (состояние применяет хост).
+    /// Router built from routes of all enabled plugins (the host applies state).
     pub fn router(&self) -> Router<AppState> {
         let mut r = Router::new();
         for p in self.enabled() {
@@ -288,14 +284,14 @@ impl PluginRegistry {
         r
     }
 
-    /// Полная проверка состава и зарегистрированных служб.
+    /// Full validation of the plugin set and registered services.
     pub fn check_requirements(&self, platform: &crate::platform::Platform) -> Vec<String> {
         let mut problems = self.check_manifests();
         problems.extend(self.check_ports(platform));
         problems
     }
 
-    /// Сверить объявления включённых плагинов с реестром после регистрации служб.
+    /// Check enabled plugins' declarations against the registry after services are registered.
     pub fn check_ports(&self, platform: &crate::platform::Platform) -> Vec<String> {
         let mut problems = Vec::new();
         for p in self.enabled() {
@@ -303,18 +299,18 @@ impl PluginRegistry {
             for port in m.requires {
                 if !platform.has(port) {
                     problems.push(format!(
-                        "плагин «{}» требует порт «{}», его никто не предоставил",
+                        "plugin “{}” requires port “{}”, but none was provided",
                         m.id, port
                     ));
                 }
             }
-            // Манифест не должен врать: обещанное в `provides` обязано быть
-            // зарегистрировано. Раньше это поле никто не сверял с реальностью —
-            // плагин мог объявить порт и не положить его.
+            // A manifest must not lie: everything promised in `provides` must be registered.
+            // Previously, this field was never checked against reality—a plugin could declare a
+            // port without providing it.
             for port in m.provides {
                 if !platform.has(port) {
                     problems.push(format!(
-                        "плагин «{}» объявил порт «{}» в `provides`, но не зарегистрировал его",
+                        "plugin “{}” declared port “{}” in `provides`, but did not register it",
                         m.id, port
                     ));
                 }
@@ -331,7 +327,7 @@ impl PluginRegistry {
         )
     }
 
-    /// Проверить состав по манифестам до открытия хранилища и миграций.
+    /// Validate the plugin set against manifests before opening storage and running migrations.
     pub fn check_manifests(&self) -> Vec<String> {
         let mut problems = Vec::new();
         if let Err(error) = self.permissions() {
@@ -341,7 +337,7 @@ impl PluginRegistry {
         for plugin in &self.plugins {
             let id = plugin.manifest().id;
             if !ids.insert(id) {
-                problems.push(format!("идентификатор плагина «{id}» повторяется"));
+                problems.push(format!("plugin ID “{id}” is duplicated"));
             }
         }
 
@@ -352,7 +348,7 @@ impl PluginRegistry {
                 let first = *providers.entry(port).or_insert(m.id);
                 if first != m.id {
                     problems.push(format!(
-                        "порт «{port}» объявлен плагинами «{first}» и «{}»",
+                        "port “{port}” declared by plugins “{first}” and “{}”",
                         m.id
                     ));
                 }
@@ -360,27 +356,27 @@ impl PluginRegistry {
             match version_matches(crate::VERSION, m.kernel) {
                 Ok(true) => {}
                 Ok(false) => problems.push(format!(
-                    "плагин «{}» {} требует ядро {}, а собрано {}",
+                    "plugin “{}” {} requires core {}, but {} was built",
                     m.id,
                     m.version,
                     m.kernel,
                     crate::VERSION
                 )),
-                Err(e) => problems.push(format!("плагин «{}»: {e}", m.id)),
+                Err(e) => problems.push(format!("plugin “{}”: {e}", m.id)),
             }
             for dep in m.deps {
                 match enabled.iter().find(|p| p.id == dep.id) {
                     None => problems.push(format!(
-                        "плагин «{}» требует плагин «{}», а тот выключен",
+                        "plugin “{}” requires plugin “{}”, but it is disabled",
                         m.id, dep.id
                     )),
                     Some(provider) => match version_matches(provider.version, dep.version) {
                         Ok(true) => {}
                         Ok(false) => problems.push(format!(
-                            "плагин «{}» требует «{}» {}, а включена {}",
+                            "plugin “{}” requires “{}” {}, but {} is enabled",
                             m.id, dep.id, dep.version, provider.version
                         )),
-                        Err(e) => problems.push(format!("плагин «{}»: {e}", m.id)),
+                        Err(e) => problems.push(format!("plugin “{}”: {e}", m.id)),
                     },
                 }
             }
@@ -388,11 +384,11 @@ impl PluginRegistry {
         problems
     }
 
-    /// Дать включённым плагинам подключить свои швы.
-    /// Собрать реестр служб: каждый включённый плагин кладёт туда свои порты.
+    /// Let enabled plugins connect their seams. Build the service registry: each enabled plugin
+    /// puts its ports there.
     ///
-    /// Порядок — порядок включения плагинов; пересечений быть не должно (порт
-    /// принадлежит одному владельцу), повторная регистрация перетирает прежнюю.
+    /// Order follows plugin enablement; there must be no overlaps (a port has one owner);
+    /// re-registration overwrites the previous entry.
     pub async fn provide_ports_all(
         &self,
         platform: &mut crate::platform::Platform,
@@ -401,7 +397,7 @@ impl PluginRegistry {
         for p in self.enabled() {
             p.provide_ports(platform)
                 .await
-                .map_err(|e| anyhow::anyhow!("плагин «{}»: {e}", p.manifest().id))?;
+                .map_err(|e| anyhow::anyhow!("plugin “{}”: {e}", p.manifest().id))?;
         }
         Ok(())
     }
@@ -412,20 +408,20 @@ impl PluginRegistry {
         }
     }
 
-    /// Раздать настройки всем включённым плагинам.
+    /// Distribute settings to all enabled plugins.
     pub fn configure_all(&self, platform: &AppState, settings: &crate::domain::settings::Settings) {
         for p in self.enabled() {
             p.configure(platform, settings);
         }
     }
 
-    /// Склеенная спека всех ЗАРЕГИСТРИРОВАННЫХ плагинов (не только включённых:
-    /// контракт описывает поверхность сборки, а не текущую конфигурацию).
+    /// Merged spec for all REGISTERED plugins (not just enabled ones: the contract describes the
+    /// build surface, not the current configuration).
     pub fn openapi(&self) -> utoipa::openapi::OpenApi {
         Self::collect_openapi(self.plugins.iter().map(Box::as_ref))
     }
 
-    /// Контракт работающего сервера, без отключённых модулей и их зависимых.
+    /// Contract of the running server, without disabled modules and their dependents.
     pub fn enabled_openapi(&self) -> utoipa::openapi::OpenApi {
         Self::collect_openapi(self.enabled())
     }
@@ -439,12 +435,12 @@ impl PluginRegistry {
                 doc.merge(part);
             }
         }
-        fill_response_descriptions(&mut doc);
+        complete_responses(&mut doc);
         doc
     }
 
-    /// Миграции включённых плагинов: (идентификатор плагина, его миграции).
-    /// Выключенный плагин свои таблицы не накатывает.
+    /// Migrations for enabled plugins: (plugin ID, its migrations). A disabled plugin does not
+    /// apply its tables.
     pub fn migrations(&self) -> Vec<(&'static str, &'static [crate::migrations::Migration])> {
         self.enabled()
             .into_iter()
@@ -453,16 +449,19 @@ impl PluginRegistry {
             .collect()
     }
 
-    /// Вклад включённых плагинов в навигацию.
+    /// Contribution of enabled plugins to navigation.
     pub fn nav(&self) -> Vec<NavContribution> {
         self.enabled().into_iter().flat_map(|p| p.nav()).collect()
     }
 }
 
-/// utoipa 6 не выводит пустое описание ответа, а в OpenAPI 3.1 оно обязательно:
-/// без него спецификацию отвергают строгие валидаторы. Ответам без описания
-/// ставим смысл кода статуса.
-fn fill_response_descriptions(doc: &mut utoipa::openapi::OpenApi) {
+/// Common `AppError` format for Swagger and client generation. Explicit response formats in
+/// individual handlers take precedence.
+pub fn complete_responses(doc: &mut utoipa::openapi::OpenApi) {
+    use utoipa::PartialSchema;
+    use utoipa::openapi::{Content, Ref, RefOr};
+
+    let mut uses_error_body = false;
     for item in doc.paths.paths.values_mut() {
         let ops = [
             &mut item.get,
@@ -470,7 +469,6 @@ fn fill_response_descriptions(doc: &mut utoipa::openapi::OpenApi) {
             &mut item.post,
             &mut item.delete,
             &mut item.options,
-            &mut item.head,
             &mut item.patch,
             &mut item.trace,
             &mut item.query,
@@ -478,43 +476,64 @@ fn fill_response_descriptions(doc: &mut utoipa::openapi::OpenApi) {
         let ops = ops
             .into_iter()
             .flatten()
-            .chain(item.additional_operations.values_mut());
-        for op in ops {
+            .chain(item.additional_operations.values_mut())
+            .map(|op| (op, true))
+            .chain(item.head.iter_mut().map(|op| (op, false)));
+        for (op, has_body) in ops {
             for (code, r) in op.responses.responses.iter_mut() {
-                if let utoipa::openapi::RefOr::T(r) = r
-                    && r.description.is_empty()
-                {
+                let RefOr::T(r) = r else { continue };
+                if r.description.is_empty() {
                     r.description = status_description(code).to_string();
+                }
+                if has_body
+                    && r.content.is_empty()
+                    && matches!(
+                        code.as_str(),
+                        "400" | "401" | "403" | "404" | "409" | "422" | "500" | "502" | "503"
+                    )
+                {
+                    uses_error_body = true;
+                    r.content.insert(
+                        "application/json".into(),
+                        RefOr::T(Content::new(Some(Ref::from_schema_name("ErrorBody")))),
+                    );
                 }
             }
         }
+    }
+    if uses_error_body {
+        doc.components
+            .get_or_insert_default()
+            .schemas
+            .entry("ErrorBody".into())
+            .or_insert_with(crate::error::ErrorBody::schema);
     }
 }
 
 fn status_description(code: &str) -> &'static str {
     match code {
-        "200" => "Успешно",
-        "201" => "Создано",
-        "204" => "Выполнено, тела ответа нет",
-        "400" => "Некорректный запрос",
-        "401" => "Требуется вход",
-        "403" => "Недостаточно прав",
-        "404" => "Не найдено",
-        "409" => "Конфликт с текущим состоянием",
-        "422" => "Данные не прошли проверку",
-        "500" => "Внутренняя ошибка сервера",
-        _ => "Ответ",
+        "200" => "Success",
+        "201" => "Created",
+        "204" => "Completed, no response body",
+        "400" => "Bad request",
+        "401" => "Authentication required",
+        "403" => "Insufficient permissions",
+        "404" => "Not found",
+        "409" => "Conflict with the current state",
+        "422" => "Validation failed",
+        "500" => "Internal server error",
+        _ => "Response",
     }
 }
 
-/// Удовлетворяет ли версия диапазону (`">=0.1, <0.2"`).
+/// Whether the version satisfies the range (`">=0.1, <0.2"`).
 fn version_matches(version: &str, req: &str) -> Result<bool, String> {
     let v: semver::Version = version
         .parse()
-        .map_err(|e| format!("неразбираемая версия «{version}»: {e}"))?;
+        .map_err(|e| format!("cannot parse version “{version}”: {e}"))?;
     let r: semver::VersionReq = req
         .parse()
-        .map_err(|e| format!("неразбираемое требование «{req}»: {e}"))?;
+        .map_err(|e| format!("cannot parse requirement “{req}”: {e}"))?;
     Ok(r.matches(&v))
 }
 
@@ -592,12 +611,11 @@ mod tests {
         }
     }
 
-    /// Несовместимость с ядром и с версией другого плагина ловится на старте.
-    /// Это единственная проверка, которая останется рабочей, когда плагины
-    /// разъедутся по своим репозиториям и версиям.
-    /// Порядок фаз зафиксирован тестом: он неявный, а ошибка в нём молчаливая —
-    /// плагин, обратившийся к чужому порту слишком рано, получил бы не ошибку, а
-    /// панику при старте или значение по умолчанию.
+    /// Incompatibilities with the core and with another plugin's version are caught at startup.
+    /// This is the only check that will remain effective once plugins move to their own
+    /// repositories and versioning. The phase order is fixed by a test: it is implicit, and errors
+    /// in it fail silently—a plugin that accessed another plugin's port too early would get a
+    /// startup panic or a default value, not an error.
     #[tokio::test]
     async fn lifecycle_phases_run_in_order() -> anyhow::Result<()> {
         use std::sync::{Arc, Mutex};
@@ -648,7 +666,7 @@ mod tests {
         reg.provide_ports_all(&mut platform).await?;
         assert!(
             reg.check_requirements(&platform).is_empty(),
-            "манифест проверяется между регистрацией портов и подключением швов"
+            "manifest is checked between port registration and seam wiring"
         );
         let state: AppState = Arc::new(platform);
         reg.wire_all(&state);
@@ -657,12 +675,13 @@ mod tests {
         assert_eq!(
             *log.lock().map_err(|e| anyhow::anyhow!("{e}"))?,
             ["provide_ports", "wire", "configure"],
-            "фазы идут в объявленном порядке"
+            "phases run in the declared order"
         );
         Ok(())
     }
 
-    /// Манифест не должен обещать того, чего нет: `provides` сверяется с реестром.
+    /// A manifest must not promise what it does not provide: `provides` is checked against the
+    /// registry.
     #[test]
     fn manifest_must_not_promise_unregistered_port() {
         let platform = crate::platform::Platform::new();
@@ -680,11 +699,7 @@ mod tests {
         })));
         let problems = reg.check_requirements(&platform);
         assert_eq!(problems.len(), 1);
-        assert!(
-            problems[0].contains("не зарегистрировал"),
-            "{}",
-            problems[0]
-        );
+        assert!(problems[0].contains("did not register"), "{}", problems[0]);
     }
 
     #[test]
@@ -704,12 +719,8 @@ mod tests {
             features: &[],
         })));
         let problems = reg.check_requirements(&platform);
-        assert_eq!(
-            problems.len(),
-            1,
-            "несовместимость с ядром — одна претензия"
-        );
-        assert!(problems[0].contains("требует ядро"), "{}", problems[0]);
+        assert_eq!(problems.len(), 1, "core incompatibility — one issue");
+        assert!(problems[0].contains("requires core"), "{}", problems[0]);
 
         let mut reg = PluginRegistry::new(std::iter::empty());
         reg.register(plug("b", &[], true));
@@ -728,12 +739,12 @@ mod tests {
             features: &[],
         })));
         let problems = reg.check_requirements(&platform);
-        assert_eq!(
-            problems.len(),
-            1,
-            "несовместимость с плагином — одна претензия"
+        assert_eq!(problems.len(), 1, "plugin incompatibility — one issue");
+        assert!(
+            problems[0].contains("but 0.1.0 is enabled"),
+            "{}",
+            problems[0]
         );
-        assert!(problems[0].contains("а включена 0.1.0"), "{}", problems[0]);
     }
 
     #[test]
@@ -743,7 +754,7 @@ mod tests {
         reg.register(plug("duplicate", &[], true));
 
         let problems = reg.check_requirements(&crate::platform::Platform::new());
-        assert_eq!(problems, ["идентификатор плагина «duplicate» повторяется"]);
+        assert_eq!(problems, ["plugin ID “duplicate” is duplicated"]);
     }
 
     #[test]
@@ -767,7 +778,7 @@ mod tests {
             if expects_conflict {
                 assert_eq!(
                     problems,
-                    ["порт «ExampleStore» объявлен плагинами «files» и «s3»"]
+                    ["port “ExampleStore” declared by plugins “files” and “s3”"]
                 );
             } else {
                 assert!(problems.is_empty(), "{problems:?}");
@@ -793,7 +804,7 @@ mod tests {
 
     #[test]
     fn dependent_disabled_when_dependency_off() {
-        // c зависит от b; b выключен → c тоже выпадает.
+        // c depends on b; b is disabled → c is disabled too.
         let mut reg = PluginRegistry::new(["b".to_string()]);
         reg.register(plug("a", &[], true));
         reg.register(plug("b", &[], true));
@@ -816,15 +827,13 @@ mod tests {
             .response("404", ResponseBuilder::new().build())
             .response(
                 "200",
-                ResponseBuilder::new()
-                    .description("Список объектов")
-                    .build(),
+                ResponseBuilder::new().description("Object list").build(),
             )
             .build();
         let mut doc = OpenApiBuilder::new()
             .paths(PathsBuilder::new().path("/x", PathItem::new(HttpMethod::Get, op)))
             .build();
-        super::fill_response_descriptions(&mut doc);
+        super::complete_responses(&mut doc);
         let d = |c: &str| {
             let op = doc.paths.paths.get("/x")?.get.as_ref()?;
             match op.responses.responses.get(c)? {
@@ -832,11 +841,11 @@ mod tests {
                 RefOr::Ref(_) => None,
             }
         };
-        assert_eq!(d("404"), Some("Не найдено"));
+        assert_eq!(d("404"), Some("Not found"));
         assert_eq!(
             d("200"),
-            Some("Список объектов"),
-            "заданное описание не трогаем"
+            Some("Object list"),
+            "leave the specified description unchanged"
         );
     }
 }

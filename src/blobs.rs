@@ -1,65 +1,63 @@
-//! Контракт файлового хранилища. Реализацию подключает приложение.
+//! File storage contract. The application provides the implementation.
 //!
-//! Для больших файлов `presign_*` выдаёт временный URL: клиент передаёт
-//! данные напрямую хранилищу. Если метод вернул `None`, вызывающий код
-//! выбирает другой способ передачи. Байтовые методы подходят для небольших файлов.
+//! For large files, `presign_*` returns a temporary URL so the client can send data directly to
+//! storage. If the method returns `None`, the caller chooses another transfer method. Byte-based
+//! methods are suitable for small files.
 use async_trait::async_trait;
 
 use crate::error::{ApiResult, AppError};
 
-/// Поток содержимого объекта.
+/// Stream of an object's contents.
 ///
-/// Нужен там, где подписанные ссылки не годятся: если продукт решил, что файлы
-/// отдаёт приложение (проверка прав, запись факта скачивания), то читать объект
-/// целиком в память — значит держать столько памяти, сколько весит файл, на
-/// каждого качающего. Поток снимает этот предел.
+/// Needed when signed links are unsuitable: if the product decides that the application serves
+/// files (to check permissions or log downloads), reading an entire object into memory means using
+/// as much memory as the file size for each downloader. Streaming removes this limit.
 pub type BlobStream =
     std::pin::Pin<Box<dyn futures_core::Stream<Item = std::io::Result<bytes::Bytes>> + Send>>;
 
-/// Сведения об объекте хранилища.
+/// Storage object details.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BlobMeta {
-    /// Ключ (путь) внутри хранилища.
+    /// Key (path) within the storage.
     pub key: String,
     pub size: u64,
     pub content_type: String,
-    /// Исходное имя файла, если известно (для заголовка при отдаче).
+    /// Original file name, if known (for the response header).
     pub filename: Option<String>,
 }
 
-/// Запись в перечне объектов хранилища.
+/// Entry in a listing of storage objects.
 ///
-/// Отдельно от [`BlobMeta`]: там сведения для ОТДАЧИ файла (тип, имя), здесь —
-/// для УБОРКИ (сколько весит, когда положен). Смешивать их значило бы заставить
-/// перечень тянуть content-type каждого объекта, а в S3 это отдельный запрос
-/// на файл.
+/// Separate from [`BlobMeta`]: that contains details for SERVING a file (type, name); this contains
+/// details for CLEANUP (size, upload time). Combining them would force the listing to fetch each
+/// object's content type, which requires a separate request per file in S3.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BlobEntry {
-    /// Ключ (путь) внутри хранилища.
+    /// Key (path) within the storage.
     pub key: String,
     pub size: u64,
-    /// Когда объект положен. `None` — хранилище не сообщает времени.
+    /// When the object was uploaded. `None` means the storage does not report a timestamp.
     pub modified: Option<jiff::Timestamp>,
 }
 
 #[async_trait]
 pub trait BlobStore: Send + Sync {
-    /// Перечислить объекты, чей ключ начинается с `prefix` (пустой — все).
+    /// List objects whose keys start with `prefix` (empty means all objects).
     ///
-    /// Нужен для уборки: файл, загруженный в описание задачи, живёт в
-    /// хранилище, а единственная ссылка на него — текст, куда её вставили. Не
-    /// сохранил текст — файл остался, и найти его без перечня нечем.
+    /// Needed for cleanup: a file uploaded for a task description lives in storage, and its only
+    /// reference is the text where it was inserted. If the text is not saved, the file remains, and
+    /// without a listing there is no way to find it.
     ///
-    /// По умолчанию — ОТКАЗ, а не пустой список. Пустой список неотличим от
-    /// «в хранилище ничего нет», и уборщик молча решил бы, что убирать нечего,
-    /// — худший исход для того, кто на него понадеялся.
+    /// By default, return DENIED, not an empty list. An empty list is indistinguishable from “there
+    /// is nothing in storage,” so the cleanup process would silently conclude there is nothing to
+    /// remove—the worst outcome for anyone relying on it.
     async fn list(&self, _prefix: &str) -> ApiResult<Vec<BlobEntry>> {
         Err(AppError::NotConfigured(
-            "хранилище не умеет перечислять объекты".into(),
+            "storage cannot list objects".into(),
         ))
     }
 
-    /// Положить небольшой объект целиком.
+    /// Store a small object in one piece.
     async fn put_bytes(
         &self,
         key: &str,
@@ -68,15 +66,15 @@ pub trait BlobStore: Send + Sync {
         bytes: Vec<u8>,
     ) -> ApiResult<BlobMeta>;
 
-    /// Прочитать объект целиком (для мелких; большие — через `presign_get`).
+    /// Read an entire object (for small objects; use `presign_get` for large ones).
     async fn get_bytes(&self, key: &str) -> ApiResult<Option<Vec<u8>>>;
 
-    /// Читать объект потоком.
+    /// Read an object as a stream.
     ///
-    /// Реализация по умолчанию читает целиком и отдаёт одним куском: так
-    /// существующие хранилища продолжают работать без правок, а вызывающий код
-    /// уже написан по-новому. Хранилищу, которое умеет отдавать по частям
-    /// (файловая система, S3), метод стоит переопределить — иначе выигрыша нет.
+    /// The default implementation reads the whole object and returns it in one chunk. This lets
+    /// existing storage backends keep working without changes while callers use the new API.
+    /// Backends that support chunked reads (filesystem, S3) should override this method; otherwise
+    /// there is no benefit.
     async fn get_stream(&self, key: &str) -> ApiResult<Option<(BlobMeta, BlobStream)>> {
         let Some(meta) = self.head(key).await? else {
             return Ok(None);
@@ -89,14 +87,14 @@ pub trait BlobStore: Send + Sync {
         Ok(Some((meta, Box::pin(stream))))
     }
 
-    /// Сведения об объекте без чтения содержимого.
+    /// Object details without reading its contents.
     async fn head(&self, key: &str) -> ApiResult<Option<BlobMeta>>;
 
-    /// Удалить объект. `true` — если был.
+    /// Delete an object. `true` if it existed.
     async fn delete(&self, key: &str) -> ApiResult<bool>;
 
-    /// Временная ссылка на ЗАГРУЗКУ напрямую в хранилище.
-    /// `None` — реализация не умеет подпись (тогда заливаем через сервис).
+    /// Temporary URL for direct UPLOAD to storage. `None` means the implementation cannot sign URLs
+    /// (so the upload goes through the service).
     async fn presign_put(
         &self,
         _key: &str,
@@ -106,7 +104,7 @@ pub trait BlobStore: Send + Sync {
         Ok(None)
     }
 
-    /// Временная ссылка на СКАЧИВАНИЕ напрямую из хранилища.
+    /// Temporary URL for direct DOWNLOAD from storage.
     async fn presign_get(&self, _key: &str, _ttl_secs: u64) -> ApiResult<Option<String>> {
         Ok(None)
     }
@@ -114,7 +112,7 @@ pub trait BlobStore: Send + Sync {
 
 crate::port!(dyn BlobStore, "BlobStore");
 
-/// Без явного имени реализация также обслуживает потребителей порта по умолчанию.
+/// Without an explicit name, the implementation also serves consumers of the default port.
 pub fn provide_backend(
     platform: &mut crate::platform::Platform,
     name: Option<String>,
@@ -134,7 +132,7 @@ pub fn provide_backend(
 mod tests {
     use super::*;
 
-    /// Хранилище, не умеющее перечислять: реализует только обязательное.
+    /// Storage backend that cannot list objects: implements only the required methods.
     struct StoreWithoutListing;
 
     #[async_trait]
@@ -146,7 +144,7 @@ mod tests {
             _filename: Option<&str>,
             _bytes: Vec<u8>,
         ) -> ApiResult<BlobMeta> {
-            unreachable!("тест не кладёт файлов")
+            unreachable!("test does not write files")
         }
         async fn get_bytes(&self, _key: &str) -> ApiResult<Option<Vec<u8>>> {
             Ok(None)
@@ -159,15 +157,15 @@ mod tests {
         }
     }
 
-    /// Умолчание обязано ОТКАЗАТЬ. Вернуть пустой список нельзя: он неотличим
-    /// от «в хранилище пусто», и уборщик решил бы, что сирот нет, — вместо
-    /// того чтобы сказать, что перечислять он не умеет.
+    /// The default must return DENIED. Returning an empty list is not an option: it is
+    /// indistinguishable from “storage is empty,” so the cleanup process would conclude there are
+    /// no orphans instead of reporting that it cannot list them.
     #[tokio::test]
     async fn default_listing_returns_not_configured_instead_of_empty_results() {
-        let ответ = StoreWithoutListing.list("").await;
+        let response = StoreWithoutListing.list("").await;
         assert!(
-            matches!(ответ, Err(AppError::NotConfigured(_))),
-            "умолчание вернуло не отказ: {ответ:?}"
+            matches!(response, Err(AppError::NotConfigured(_))),
+            "expected a rejection, got {response:?}"
         );
     }
 }

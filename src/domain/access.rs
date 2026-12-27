@@ -1,39 +1,37 @@
-//! Роли, личность пользователя и разграничение доступа по видимости
-//! и владельцу (концепция §7, §8.4).
+//! Roles, user identity, and access control by visibility and ownership (concepts §7, §8.4).
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-/// Аутентифицированный пользователь (личность + роль). Из cookie-сессии,
-/// в будущем — из Keycloak (тот же тип на выходе слоя аутентификации).
+/// Authenticated user (identity + role). From a cookie session; in the future, from Keycloak (the
+/// authentication layer returns the same type).
 #[derive(Debug, Clone)]
 pub struct AuthUser {
-    /// СТАБИЛЬНЫЙ идентификатор личности (актор для домена): id локального
-    /// пользователя, oidc-sub или логин встроенного аккаунта. В отличие от `sub`
-    /// (это логин) — не меняется при переименовании и уникален у источника.
-    /// Для гостя пуст. Наружу (в `/users`, `/me`) НЕ отдаётся.
+    /// STABLE identity identifier (domain actor): local user ID, oidc-sub, or built-in account
+    /// username. Unlike `sub` (which is a username), it does not change when renamed and is unique
+    /// within its provider. Empty for a guest. NOT exposed externally (in `/users`, `/me`).
     pub uid: String,
     pub sub: String,
     pub name: String,
     pub role: Role,
-    /// Модель ролей из реестра служб приложения. Её фиксируем при аутентификации,
-    /// чтобы экземпляры в одном процессе не разделяли права.
+    /// Role model from the application's service registry. Captured at authentication time so
+    /// instances in the same process do not share permissions.
     pub model: Option<std::sync::Arc<crate::authz::RoleModel>>,
 }
 
 impl AuthUser {
-    /// Стабильный идентификатор личности (актор). Пуст у гостя.
+    /// Stable identity identifier (actor). Empty for a guest.
     pub fn uid(&self) -> &str {
         &self.uid
     }
 
-    /// Разрешена ли пользователю возможность (`admin`, `object.create`, …).
+    /// Whether the user is allowed a capability (`admin`, `object.create`, …).
     pub fn can(&self, cap: &str) -> bool {
         self.model
             .as_ref()
             .is_some_and(|m| m.has_cap(self.role.key(), cap))
     }
 
-    /// Посетитель без сессии.
+    /// Visitor without a session.
     pub fn is_guest(&self) -> bool {
         match &self.model {
             Some(m) => self.role.key() == m.anonymous,
@@ -41,7 +39,7 @@ impl AuthUser {
         }
     }
 
-    /// Уровень допуска к содержимому (0 — роль неизвестна модели).
+    /// Content access level (0 means the role is unknown to the model).
     pub fn clearance(&self) -> u8 {
         self.model
             .as_ref()
@@ -50,32 +48,38 @@ impl AuthUser {
             .unwrap_or(0)
     }
 
-    /// Русская подпись роли (для журнала аудита).
+    /// Role label for the audit log.
     pub fn role_label(&self) -> &'static str {
         self.model
             .as_ref()
             .and_then(|m| m.role(self.role.key()))
-            .map(|r| r.label_ru)
+            .map(|r| {
+                if r.label_en.is_empty() {
+                    r.id
+                } else {
+                    r.label_en
+                }
+            })
             .unwrap_or("")
     }
 
-    /// Гость этого приложения (роль по модели, без сессии).
+    /// Guest of this application (role from the model, no session).
     pub fn guest(model: Option<std::sync::Arc<crate::authz::RoleModel>>) -> Self {
         let role = Role::new(model.as_ref().map(|m| m.anonymous).unwrap_or("guest"));
         AuthUser {
             uid: String::new(),
             sub: String::new(),
-            name: "Гость".into(),
+            name: "Guest".into(),
             role,
             model,
         }
     }
 }
 
-/// Роль — СТРОКОВЫЙ идентификатор из модели проекта (`author`, `moderator`, …).
-/// Ядро состав ролей не перечисляет: его объявляет продукт (модель ролей в
-/// реестре служб), а плагины спрашивают возможности, а не конкретные роли.
-/// В JSON и БД — та же строка (`serde(transparent)`), контракт не меняется.
+/// Role is a STRING identifier from the application's model (`author`, `moderator`, …). The core
+/// does not enumerate roles: the application declares them in the service registry's role model,
+/// and plugins check capabilities rather than specific roles. In JSON and the database, it is the
+/// same string (`serde(transparent)`); the contract does not change.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(transparent)]
 pub struct Role(pub String);
@@ -84,11 +88,11 @@ impl Role {
     pub fn new(id: impl Into<String>) -> Self {
         Role(id.into())
     }
-    /// Машинный идентификатор роли (для JWT/хранения/DTO).
+    /// Machine-readable role identifier (for JWT/storage/DTO).
     pub fn key(&self) -> &str {
         &self.0
     }
-    /// Это конкретная роль?
+    /// Is this a specific role?
     pub fn is(&self, id: &str) -> bool {
         self.0 == id
     }
@@ -110,7 +114,7 @@ mod tests {
         Arc::new(RoleModel {
             roles: vec![RoleDef {
                 id: "editor",
-                label_ru: "Редактор",
+                label_ru: "Editor",
                 label_en: "Editor",
                 caps,
                 clearance: 2,
